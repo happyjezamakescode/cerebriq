@@ -1,0 +1,8 @@
+{
+  "Manufacturer": "Bruker",
+  "Method": "Bruker:RARE",
+  "SequenceName": "T2_TurboRARE (E5)",
+  "EchoTime": 0.0075,
+  "RepetitionTime": 5.0,
+  "Modality": "MR"
+}
