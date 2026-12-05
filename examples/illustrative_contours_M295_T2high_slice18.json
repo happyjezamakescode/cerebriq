@@ -1,0 +1,28 @@
+{
+  "format": "cortexlocal-tracking-contours",
+  "version": 1,
+  "note": "ILLUSTRATIVE ONLY. These control points were placed by eye for the mock-up in the one-page spec. They are not an anatomical annotation and must not be used as ground truth. They exist so that the code has something to run on before real contours arrive.",
+  "volume": {
+    "file": "sub-M295_ses-01_acq-T2high_T2w.nii.gz",
+    "shape": [240, 192, 36],
+    "voxel_size_mm": [0.1, 0.1, 0.6]
+  },
+  "coordinates": "x along array axis 0 and y along array axis 1, in voxels of slice vol[:, :, k]",
+  "sides": "image_left and image_right as seen with vol[:, :, k].T and origin='upper'. The anatomical side is not yet confirmed.",
+  "lesion_slices": [],
+  "slices": {
+    "18": {
+      "status": "drawn",
+      "contours": {
+        "image_left": {
+          "outer": [[128, 55], [120, 53.5], [110, 55], [100, 59], [93, 64.5], [88, 70.5], [85, 80], [83.8, 90], [85, 97]],
+          "inner": [[128, 65.5], [120, 65], [111, 64.5], [104, 66], [99, 70], [96.5, 77], [95, 85], [95, 93], [96.5, 99]]
+        },
+        "image_right": {
+          "outer": [[134, 55], [142, 53.5], [152, 55], [162, 59], [169, 64.5], [174, 70.5], [177, 80], [178.2, 90], [177, 97]],
+          "inner": [[134, 65.5], [142, 65], [151, 64.5], [158, 66], [163, 70], [165.5, 77], [167, 85], [167, 93], [165.5, 99]]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,13 @@
+services:
+  demo:
+    build: .
+    image: cortexlocal-tracking:dev
+    ports:
+      # Reachable from this computer only.
+      - "127.0.0.1:8888:8888"
+    environment:
+      CORTEXLOCAL_SCANS: /home/jovyan/scans
+    volumes:
+      - .:/home/jovyan/work
+      # Scans stay outside the repository and are mounted read-only.
+      - ${SCANS_DIR:-./data}:/home/jovyan/scans:ro
