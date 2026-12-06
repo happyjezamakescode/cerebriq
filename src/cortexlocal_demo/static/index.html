@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CortexLocal slice tracking: trial page</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <h1>CortexLocal slice tracking <span class="tag">trial page</span></h1>
+    <label>Scan
+      <select id="scan"></select>
+    </label>
+    <span id="scan-info" class="muted"></span>
+    <span class="spacer"></span>
+    <button id="logout" hidden>Log out</button>
+  </header>
+
+  <main>
+    <section class="stage">
+      <div class="toolbar">
+        <button id="previous" title="Previous slice (left arrow)">&#9664;</button>
+        <input id="slice" type="range" min="0" max="0" value="0" aria-label="Slice">
+        <button id="next" title="Next slice (right arrow)">&#9654;</button>
+        <strong id="slice-label"></strong>
+        <span class="spacer"></span>
+        <button id="zoom-out" title="Zoom out">&minus;</button>
+        <span id="zoom-label" class="muted"></span>
+        <button id="zoom-in" title="Zoom in">+</button>
+      </div>
+      <div id="chips" class="chips" aria-label="Slices"></div>
+      <div id="canvas-box" class="canvas-box">
+        <canvas id="canvas"></canvas>
+      </div>
+      <p id="message" class="message" role="status"></p>
+    </section>
+
+    <aside>
+      <section>
+        <h2>1. Draw this slice</h2>
+        <p class="muted">Pick a contour, then click along it from the midline outwards. Drag a point to move it. Right-click a point to remove it.</p>
+        <div id="contour-buttons" class="contour-buttons"></div>
+        <div class="row">
+          <button id="undo">Remove last point</button>
+          <button id="clear-contour">Clear this contour</button>
+        </div>
+        <div class="row">
+          <button id="copy-nearest">Copy from nearest drawn slice</button>
+        </div>
+        <div class="row">
+          <button id="save" class="primary">Save this slice</button>
+          <button id="discard">Discard changes</button>
+        </div>
+        <div class="row">
+          <button id="remove-slice" class="danger">Remove this drawn slice</button>
+        </div>
+      </section>
+
+      <section>
+        <h2>2. Propose the other slices</h2>
+        <div class="row">
+          <label>Fill from slice <input id="range-first" type="number" min="0"></label>
+          <label>to <input id="range-last" type="number" min="0"></label>
+        </div>
+        <label class="check"><input id="lesion" type="checkbox"> This slice contains the lesion</label>
+        <label>Method
+          <select id="method"></select>
+        </label>
+        <div class="row">
+          <button id="propose" class="primary">Propose contours</button>
+        </div>
+        <p class="muted">Proposing takes a few seconds. To correct a proposal, drag its points and save the slice: only its neighbours are computed again.</p>
+      </section>
+
+      <section>
+        <h2>This slice</h2>
+        <p id="status"></p>
+        <ul id="reasons"></ul>
+      </section>
+
+      <section>
+        <h2>Result</h2>
+        <div class="row">
+          <a id="download" class="button" href="#">Download contour file</a>
+          <button id="reset" class="danger">Start this scan again</button>
+        </div>
+        <p class="muted">Lines: thick is drawn, thin is proposed, dashed is proposed and should be checked. Orange is the outer boundary, blue the inner one. Left and right are sides of the image. Which one is the animal's left is not confirmed.</p>
+      </section>
+    </aside>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

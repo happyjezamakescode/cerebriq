@@ -1,0 +1,422 @@
+"""The scans a person can open and the contours drawn on each of them."""
+
+import re
+import tempfile
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from cortexlocal_tracking.contours import BOUNDARIES, SIDES, Contour, ContourSet, SliceRecord
+from cortexlocal_tracking.io import Volume, load_volume, read_contour_set, write_contour_set
+from cortexlocal_tracking.phantom import PhantomSpec, make_phantom
+from cortexlocal_tracking.propagate import (
+    CARRY,
+    METHODS,
+    Propagation,
+    PropagationSettings,
+    correct_slice,
+    propagate,
+)
+
+NOT_A_SCAN = {".json", ".md", ".txt", ".tsv", ".csv"}
+PHANTOM_THIN_SLICES = (14, 20)
+
+# A person corrects a proposal by dragging its control points, so the page asks
+# for few of them and accepts a looser fit than the module does by default.
+PAGE_CONTROL_POINT_TOLERANCE_VOXELS = 1.0
+PAGE_MAX_CONTROL_POINTS = 13
+
+
+class UnknownScanError(KeyError):
+    """Raised when a scan id does not name one of the scans on offer."""
+
+
+@dataclass(frozen=True)
+class ScanSource:
+    """A scan on offer.
+
+    Attributes:
+        scan_id: Short name used in addresses and file names.
+        name: Name shown to the person.
+        load: Loads the volume. It is called once, on first use.
+    """
+
+    scan_id: str
+    name: str
+    load: Callable[[], Volume]
+
+
+@dataclass
+class ScanState:
+    """What has been drawn and proposed on one scan.
+
+    Attributes:
+        contour_set: Drawn slices and, after a proposal, every other slice in the range.
+        slice_range: First and last slice to fill, both included.
+        method: The propagation method.
+    """
+
+    contour_set: ContourSet
+    slice_range: tuple[int, int]
+    method: str = CARRY
+
+    @property
+    def has_proposals(self) -> bool:
+        """Whether any slice holds a proposal."""
+        return any(r.status != "drawn" for r in self.contour_set.slices.values())
+
+
+def scan_id_for(name: str) -> str:
+    """Turn a file name into a short name that is safe in an address.
+
+    Args:
+        name: The file name.
+
+    Returns:
+        The name with every run of other characters replaced by a hyphen.
+    """
+    return re.sub(r"[^A-Za-z0-9_]+", "-", name).strip("-").lower()
+
+
+def find_scan_sources(folders: list[Path]) -> list[ScanSource]:
+    """List the scan files in some folders, once each.
+
+    Args:
+        folders: Folders to search, with their subfolders. Missing ones are skipped.
+
+    Returns:
+        One source for each candidate file, in the order found.
+    """
+    seen: set[tuple[str, int]] = set()
+    sources: list[ScanSource] = []
+    for folder in folders:
+        for path in sorted(folder.rglob("*")) if folder.is_dir() else []:
+            if not path.is_file() or path.name.startswith(".") or path.suffix in NOT_A_SCAN:
+                continue
+            key = (path.name, path.stat().st_size)
+            if key in seen:
+                continue
+            seen.add(key)
+            sources.append(ScanSource(scan_id_for(path.name), path.name, _loader(path)))
+    return sources
+
+
+def phantom_source() -> ScanSource:
+    """Offer the phantom as a scan to practise on.
+
+    Returns:
+        A source that builds the phantom with its thin spot.
+    """
+    spec = PhantomSpec(thin_slices=PHANTOM_THIN_SLICES)
+    return ScanSource("phantom", "phantom (synthetic)", lambda: make_phantom(spec).volume)
+
+
+def _loader(path: Path) -> Callable[[], Volume]:
+    return lambda: load_volume(path)
+
+
+@dataclass
+class Workspace:
+    """Every scan on offer, with the contours drawn on it.
+
+    Attributes:
+        sources: The scans on offer.
+        drawings_folder: Where the contours of each scan are saved after every
+            change. `None` keeps them in memory only.
+    """
+
+    sources: list[ScanSource]
+    drawings_folder: Path | None = None
+    _volumes: dict[str, Volume] = field(default_factory=dict, repr=False)
+    _states: dict[str, ScanState] = field(default_factory=dict, repr=False)
+    _lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
+
+    def source(self, scan_id: str) -> ScanSource:
+        """Find a scan on offer.
+
+        Args:
+            scan_id: The short name of the scan.
+
+        Returns:
+            The source.
+
+        Raises:
+            UnknownScanError: If no scan has that name.
+        """
+        for source in self.sources:
+            if source.scan_id == scan_id:
+                return source
+        raise UnknownScanError(f'There is no scan called "{scan_id}". Pick one from the list.')
+
+    def volume(self, scan_id: str) -> Volume:
+        """Load a scan, once.
+
+        Args:
+            scan_id: The short name of the scan.
+
+        Returns:
+            The volume.
+        """
+        with self._lock:
+            if scan_id not in self._volumes:
+                self._volumes[scan_id] = self.source(scan_id).load()
+            return self._volumes[scan_id]
+
+    def state(self, scan_id: str) -> ScanState:
+        """Give what has been drawn and proposed on a scan.
+
+        Args:
+            scan_id: The short name of the scan.
+
+        Returns:
+            The state, read from the drawings folder on first use if a file is there.
+        """
+        with self._lock:
+            if scan_id not in self._states:
+                self._states[scan_id] = self._read_or_start(scan_id)
+            return self._states[scan_id]
+
+    def save_slice(self, scan_id: str, slice_index: int, points: dict[str, list]) -> ScanState:
+        """Take the contours a person drew or corrected on one slice.
+
+        The slice becomes a drawn slice. If proposals exist, the proposals
+        beside it are computed again.
+
+        Args:
+            scan_id: The short name of the scan.
+            slice_index: The slice.
+            points: Control points keyed by `"<side>/<boundary>"`.
+
+        Returns:
+            The new state.
+
+        Raises:
+            ValueError: If nothing was drawn, a name is unknown, a contour is
+                malformed or the slice is outside the volume.
+        """
+        with self._lock:
+            state = self.state(scan_id)
+            contours = _contours_from(points)
+            old = state.contour_set
+            if not 0 <= slice_index < old.shape[2]:
+                raise ValueError(
+                    f"Slice {slice_index} does not exist. "
+                    f"The scan has slices 0 to {old.shape[2] - 1}."
+                )
+            if state.has_proposals and slice_index in old.slices:
+                result = correct_slice(
+                    Propagation(old, {}),
+                    slice_index,
+                    contours,
+                    self.volume(scan_id),
+                    _page_settings(state.method),
+                )
+                state.contour_set = result.contour_set
+            else:
+                had_proposals = state.has_proposals
+                drawn = _drawn_only(old) | {slice_index: SliceRecord(contours, "drawn")}
+                state.contour_set = _with_slices(old, drawn)
+                if had_proposals:
+                    self._propose(scan_id, state)
+            self._write(scan_id, state)
+            return state
+
+    def remove_slice(self, scan_id: str, slice_index: int) -> ScanState:
+        """Forget what was drawn on one slice. Proposals are cleared, as they relied on it.
+
+        Args:
+            scan_id: The short name of the scan.
+            slice_index: The slice.
+
+        Returns:
+            The new state.
+        """
+        with self._lock:
+            state = self.state(scan_id)
+            drawn = _drawn_only(state.contour_set)
+            drawn.pop(slice_index, None)
+            state.contour_set = _with_slices(state.contour_set, drawn)
+            self._write(scan_id, state)
+            return state
+
+    def update_settings(
+        self,
+        scan_id: str,
+        lesion_slices: list[int],
+        slice_range: tuple[int, int],
+        method: str,
+    ) -> ScanState:
+        """Change the lesion slices, the range to fill or the method. Proposals are cleared.
+
+        Args:
+            scan_id: The short name of the scan.
+            lesion_slices: The slices marked as lesion.
+            slice_range: First and last slice to fill, both included.
+            method: The propagation method.
+
+        Returns:
+            The new state.
+
+        Raises:
+            ValueError: If the method is unknown or a slice is outside the volume.
+        """
+        with self._lock:
+            state = self.state(scan_id)
+            if method not in METHODS:
+                raise ValueError(f'Unknown method "{method}". Use one of {METHODS}.')
+            first, last = slice_range
+            n_slices = state.contour_set.shape[2]
+            if not 0 <= first <= last < n_slices:
+                raise ValueError(
+                    f"The range {first} to {last} does not fit the scan, "
+                    f"which has slices 0 to {n_slices - 1}."
+                )
+            state.contour_set = _with_slices(
+                state.contour_set, _drawn_only(state.contour_set), frozenset(lesion_slices)
+            )
+            state.slice_range = (first, last)
+            state.method = method
+            self._write(scan_id, state)
+            return state
+
+    def propose(self, scan_id: str) -> ScanState:
+        """Propose the contours of every slice in the range that was not drawn.
+
+        Args:
+            scan_id: The short name of the scan.
+
+        Returns:
+            The new state.
+
+        Raises:
+            ValueError: If no slice is drawn.
+        """
+        with self._lock:
+            state = self.state(scan_id)
+            self._propose(scan_id, state)
+            self._write(scan_id, state)
+            return state
+
+    def reset(self, scan_id: str) -> ScanState:
+        """Forget everything drawn and proposed on a scan.
+
+        Args:
+            scan_id: The short name of the scan.
+
+        Returns:
+            The empty state.
+        """
+        with self._lock:
+            state = self._start(scan_id)
+            self._states[scan_id] = state
+            self._write(scan_id, state)
+            return state
+
+    def contour_file_text(self, scan_id: str) -> str:
+        """Give the contours of a scan as the text of a contour file.
+
+        Args:
+            scan_id: The short name of the scan.
+
+        Returns:
+            The text of the JSON contour file.
+        """
+        with self._lock, tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "contours.json"
+            write_contour_set(self.state(scan_id).contour_set, path)
+            return path.read_text(encoding="utf-8")
+
+    def _propose(self, scan_id: str, state: ScanState) -> None:
+        drawn = _drawn_only(state.contour_set)
+        first = min([state.slice_range[0], *drawn])
+        last = max([state.slice_range[1], *drawn])
+        result = propagate(
+            _with_slices(state.contour_set, drawn),
+            self.volume(scan_id),
+            _page_settings(state.method),
+            slice_range=(first, last),
+        )
+        state.contour_set = result.contour_set
+
+    def _start(self, scan_id: str) -> ScanState:
+        volume = self.volume(scan_id)
+        contour_set = ContourSet(
+            shape=volume.data.shape,
+            voxel_size_mm=volume.voxel_size_mm,
+            volume_file=self.source(scan_id).name,
+            note="Drawn on the trial page of the slice-tracking module.",
+        )
+        return ScanState(contour_set, (0, volume.data.shape[2] - 1))
+
+    def _read_or_start(self, scan_id: str) -> ScanState:
+        fresh = self._start(scan_id)
+        path = self._file(scan_id)
+        if path is None or not path.is_file():
+            return fresh
+        saved = read_contour_set(path)
+        if saved.shape != fresh.contour_set.shape:
+            raise ValueError(
+                f"{path} was drawn on a scan of shape {saved.shape}, but this scan has shape "
+                f"{fresh.contour_set.shape}. Move the file away to start again."
+            )
+        return ScanState(saved, fresh.slice_range)
+
+    def _file(self, scan_id: str) -> Path | None:
+        if self.drawings_folder is None:
+            return None
+        return self.drawings_folder / f"{scan_id}.json"
+
+    def _write(self, scan_id: str, state: ScanState) -> None:
+        path = self._file(scan_id)
+        if path is None:
+            return
+        if not state.contour_set.slices and not state.contour_set.lesion_slices:
+            path.unlink(missing_ok=True)
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_contour_set(state.contour_set, path)
+
+
+def _page_settings(method: str) -> PropagationSettings:
+    return PropagationSettings(
+        method=method,
+        control_point_tolerance_voxels=PAGE_CONTROL_POINT_TOLERANCE_VOXELS,
+        max_control_points=PAGE_MAX_CONTROL_POINTS,
+    )
+
+
+def _contours_from(points: dict[str, list]) -> dict[tuple[str, str], Contour]:
+    contours: dict[tuple[str, str], Contour] = {}
+    for name, values in points.items():
+        side, _, boundary = name.partition("/")
+        if side not in SIDES or boundary not in BOUNDARIES:
+            raise ValueError(
+                f'Unknown contour "{name}". Use a side of {SIDES} and a boundary of '
+                f'{BOUNDARIES}, such as "image_left/outer".'
+            )
+        contours[(side, boundary)] = Contour(np.asarray(values, dtype=float).reshape(-1, 2))
+    if not contours:
+        raise ValueError("Nothing was drawn on this slice. Draw at least one contour first.")
+    return contours
+
+
+def _drawn_only(contour_set: ContourSet) -> dict[int, SliceRecord]:
+    return {k: r for k, r in contour_set.slices.items() if r.status == "drawn"}
+
+
+def _with_slices(
+    contour_set: ContourSet,
+    slices: dict[int, SliceRecord],
+    lesion_slices: frozenset[int] | None = None,
+) -> ContourSet:
+    return ContourSet(
+        shape=contour_set.shape,
+        voxel_size_mm=contour_set.voxel_size_mm,
+        slices=dict(sorted(slices.items())),
+        lesion_slices=contour_set.lesion_slices if lesion_slices is None else lesion_slices,
+        volume_file=contour_set.volume_file,
+        note=contour_set.note,
+    )

@@ -1,0 +1,147 @@
+:root {
+  --bg: #f4f5f7;
+  --panel: #ffffff;
+  --text: #1c2430;
+  --muted: #5d6877;
+  --line: #d5dae1;
+  --accent: #1f6feb;
+  --danger: #b42318;
+  --outer: #ffb000;
+  --inner: #40b0ff;
+  --drawn: #1a7f37;
+  --proposed: #1f6feb;
+  --to-check: #bf5b04;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12161c;
+    --panel: #1b212a;
+    --text: #e6eaf0;
+    --muted: #9aa5b4;
+    --line: #2e3744;
+    --accent: #5a9bff;
+    --danger: #ff8478;
+    --drawn: #4cc36c;
+    --proposed: #6aa7ff;
+    --to-check: #f0a04b;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+  padding: 10px 16px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+h1 { margin: 0; font-size: 17px; }
+h2 { margin: 0 0 6px; font-size: 14px; }
+.tag {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--muted);
+  vertical-align: middle;
+}
+main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 330px;
+  gap: 14px;
+  padding: 14px 16px;
+}
+@media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+.stage, aside section {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px;
+}
+aside { display: flex; flex-direction: column; gap: 12px; }
+.toolbar, .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.row { margin-top: 8px; }
+.spacer { flex: 1; }
+#slice { flex: 1; min-width: 120px; }
+.muted { color: var(--muted); }
+p { margin: 6px 0; }
+ul { margin: 4px 0 0; padding-left: 18px; }
+button, .button, select, input[type="number"] {
+  font: inherit;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 10px;
+}
+button, .button { cursor: pointer; text-decoration: none; display: inline-block; }
+button:hover:not(:disabled), .button:hover { border-color: var(--accent); }
+button:disabled { opacity: 0.45; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+button.danger { color: var(--danger); }
+input[type="number"] { width: 64px; }
+label { display: inline-flex; align-items: center; gap: 6px; }
+label.check { margin-top: 8px; display: flex; }
+.contour-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.contour-buttons button { text-align: left; border-left-width: 6px; }
+.contour-buttons button.outer { border-left-color: var(--outer); }
+.contour-buttons button.inner { border-left-color: var(--inner); }
+.contour-buttons button.active { outline: 2px solid var(--accent); outline-offset: 1px; font-weight: 600; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 10px 0; }
+.chip {
+  min-width: 30px;
+  padding: 2px 4px;
+  font-size: 12px;
+  text-align: center;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+}
+.chip.outside { opacity: 0.4; }
+.chip.drawn { border-color: var(--drawn); color: var(--drawn); font-weight: 700; }
+.chip.proposed { border-color: var(--proposed); color: var(--proposed); }
+.chip.to_check { border-color: var(--to-check); color: var(--to-check); border-style: dashed; }
+.chip.lesion { text-decoration: underline wavy; }
+.chip.unsaved::after { content: "*"; }
+.chip.current { outline: 2px solid var(--accent); outline-offset: 1px; }
+.canvas-box {
+  overflow: auto;
+  max-height: 76vh;
+  background: #000;
+  border-radius: 6px;
+  text-align: center;
+}
+canvas { display: block; margin: 0 auto; cursor: crosshair; }
+.message { min-height: 1.5em; font-weight: 600; }
+.message.error { color: var(--danger); }
+#status { font-weight: 600; }
+body.login { display: grid; place-items: center; min-height: 100vh; }
+body.login form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(360px, 92vw);
+  padding: 22px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+body.login label { flex-direction: column; align-items: stretch; }
+input[type="password"] {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 7px 10px;
+}
+#logout[hidden] { display: none; }

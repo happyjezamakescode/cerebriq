@@ -21,6 +21,7 @@ Taken with the user on 5 December 2026. They override the older text wherever th
 - **Demo.** A notebook viewer for the neuroscientist comes with every increment, before anything is added to CortexLocal. It may use `ipywidgets`. The package never imports it.
 - **Lab scans.** Four scans of two mice at two time points were supplied as NIfTI-1 files without an extension: 256 x 256 x 24 voxels of 0.078 x 0.078 x 0.5 mm. They hold no contours. Slice 0 is caudal and slice 23 is rostral. They stay outside git.
 - **Annotated data.** The lab has annotated slices for about 15 mice, to be used later. Their format has not been seen. One sample file would also settle how CortexLocal stores contours.
+- **Trial page.** Decided on 5 December 2026: the neuroscientist gets a web page to draw one or two slices on a scan, ask for proposals, correct them and download the contours. This overrides the line on a graphical interface under "Out of scope". It lives in the separate package `cortexlocal_demo`, is shared through a temporary Cloudflare link behind a password, and may show the lab scans. It is a trial for feedback and first real contours, and it does not replace CortexLocal.
 - **Animal's left.** Not confirmed. In all four lab scans the lesion is on the low-`x` side, so knowing which hemisphere receives the impact settles it.
 
 ## Background

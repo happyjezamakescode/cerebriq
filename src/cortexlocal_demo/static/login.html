@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CortexLocal slice tracking: log in</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="login">
+  <form id="login">
+    <h1>CortexLocal slice tracking <span class="tag">trial page</span></h1>
+    <p class="muted">Enter the password you were given with the link.</p>
+    <label>Password
+      <input id="password" type="password" autocomplete="current-password" autofocus required>
+    </label>
+    <button class="primary" type="submit">Log in</button>
+    <p id="message" class="message error" role="alert"></p>
+  </form>
+  <script>
+    "use strict";
+    document.getElementById("login").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const message = document.getElementById("message");
+      message.textContent = "";
+      const reply = await fetch("/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: document.getElementById("password").value }),
+      });
+      if (reply.ok) {
+        window.location.href = "/";
+        return;
+      }
+      message.textContent = (await reply.json()).detail;
+    });
+  </script>
+</body>
+</html>

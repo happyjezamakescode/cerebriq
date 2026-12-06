@@ -1,0 +1,292 @@
+from pathlib import Path
+
+import nibabel as nib
+import numpy as np
+import pytest
+
+from cortexlocal_demo.workspace import (
+    PAGE_MAX_CONTROL_POINTS,
+    ScanSource,
+    UnknownScanError,
+    Workspace,
+    find_scan_sources,
+    phantom_source,
+    scan_id_for,
+)
+from cortexlocal_tracking.io import read_contour_set
+from cortexlocal_tracking.phantom import Phantom, PhantomSpec, make_phantom
+
+SPEC = PhantomSpec(shape=(120, 96, 12), voxel_size_mm=(0.2, 0.2, 0.6))
+
+
+@pytest.fixture(scope="module")
+def phantom() -> Phantom:
+    return make_phantom(SPEC)
+
+
+@pytest.fixture
+def workspace(phantom: Phantom, tmp_path: Path) -> Workspace:
+    source = ScanSource("small", "small phantom", lambda: phantom.volume)
+    return Workspace([source], drawings_folder=tmp_path / "drawings")
+
+
+def _true_points(phantom: Phantom, slice_index: int, shift: float = 0.0) -> dict[str, list]:
+    return {
+        f"{side}/{boundary}": (contour.points[::4] + shift).tolist()
+        for (side, boundary), contour in phantom.truth.slices[slice_index].contours.items()
+    }
+
+
+def test_scan_id_is_safe_in_an_address() -> None:
+    assert scan_id_for("sub-M295_ses-01 acq.T2high.nii.gz") == "sub-m295_ses-01-acq-t2high-nii-gz"
+    assert scan_id_for("236_Day7") == "236_day7"
+
+
+def test_find_scan_sources_lists_each_scan_once_and_skips_side_files(tmp_path: Path) -> None:
+    image = nib.Nifti1Image(np.zeros((4, 4, 2), dtype=np.int16), np.eye(4)).to_bytes()
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    (tmp_path / "a" / "236_Day7").write_bytes(image)
+    (tmp_path / "a" / "notes.json").write_text("{}")
+    (tmp_path / "a" / ".hidden").write_bytes(image)
+    (tmp_path / "b" / "236_Day7").write_bytes(image)
+
+    sources = find_scan_sources([tmp_path / "a", tmp_path / "b", tmp_path / "missing"])
+
+    assert [s.scan_id for s in sources] == ["236_day7"]
+    assert sources[0].load().data.shape == (4, 4, 2)
+
+
+def test_phantom_source_builds_the_default_phantom() -> None:
+    assert phantom_source().load().data.shape == (240, 192, 36)
+
+
+def test_a_new_scan_starts_empty_with_the_whole_stack_as_its_range(workspace: Workspace) -> None:
+    state = workspace.state("small")
+
+    assert state.contour_set.slices == {}
+    assert state.contour_set.shape == (120, 96, 12)
+    assert state.slice_range == (0, 11)
+    assert not state.has_proposals
+
+
+def test_an_unknown_scan_is_reported(workspace: Workspace) -> None:
+    with pytest.raises(UnknownScanError, match="Pick one from the list"):
+        workspace.state("other")
+
+
+def test_a_saved_slice_is_drawn_and_written_to_the_drawings_folder(
+    workspace: Workspace, phantom: Phantom
+) -> None:
+    state = workspace.save_slice("small", 5, _true_points(phantom, 5))
+
+    assert state.contour_set.slices[5].status == "drawn"
+    assert len(state.contour_set.slices[5].contours) == 4
+    saved = read_contour_set(workspace.drawings_folder / "small.json")
+    assert list(saved.slices) == [5]
+    assert saved.volume_file == "small phantom"
+
+
+def test_drawings_are_read_back_by_a_new_workspace(workspace: Workspace, phantom: Phantom) -> None:
+    workspace.save_slice("small", 5, _true_points(phantom, 5))
+    again = Workspace(workspace.sources, workspace.drawings_folder)
+
+    assert list(again.state("small").contour_set.slices) == [5]
+
+
+def test_a_drawing_of_another_scan_is_refused(workspace: Workspace, phantom: Phantom) -> None:
+    workspace.save_slice("small", 5, _true_points(phantom, 5))
+    other = ScanSource(
+        "small", "other", lambda: make_phantom(PhantomSpec(shape=(60, 48, 6))).volume
+    )
+
+    with pytest.raises(ValueError, match="Move the file away"):
+        Workspace([other], workspace.drawings_folder).state("small")
+
+
+@pytest.mark.parametrize(
+    ("points", "message"),
+    [
+        ({}, "Draw at least one contour"),
+        ({"left/outer": [[1, 2], [3, 4]]}, "Unknown contour"),
+        ({"image_left/outer": [[1, 2]]}, "at least two"),
+    ],
+)
+def test_a_slice_that_cannot_be_saved_says_why(
+    workspace: Workspace, points: dict, message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        workspace.save_slice("small", 5, points)
+
+
+def test_a_slice_outside_the_scan_is_refused(workspace: Workspace, phantom: Phantom) -> None:
+    with pytest.raises(ValueError, match="slices 0 to 11"):
+        workspace.save_slice("small", 12, _true_points(phantom, 5))
+
+
+def test_propose_fills_the_range_and_keeps_the_drawn_slices(
+    workspace: Workspace, phantom: Phantom
+) -> None:
+    workspace.save_slice("small", 3, _true_points(phantom, 3))
+    workspace.save_slice("small", 8, _true_points(phantom, 8))
+    workspace.update_settings("small", [], (2, 10), "interpolate")
+
+    state = workspace.propose("small")
+
+    assert sorted(state.contour_set.slices) == list(range(2, 11))
+    assert state.contour_set.slices[3].status == "drawn"
+    assert state.contour_set.slices[5].status in ("proposed", "to_check")
+    assert state.has_proposals
+    saved = read_contour_set(workspace.drawings_folder / "small.json")
+    assert sorted(saved.slices) == list(range(2, 11))
+
+
+def test_propose_follows_the_image_with_the_carry_method(
+    workspace: Workspace, phantom: Phantom
+) -> None:
+    workspace.save_slice("small", 5, _true_points(phantom, 5))
+
+    state = workspace.propose("small")
+
+    assert state.method == "carry"
+    assert sorted(state.contour_set.slices) == list(range(12))
+    carried = state.contour_set.slices[8].contours[("image_left", "outer")].points
+    drawn = state.contour_set.slices[5].contours[("image_left", "outer")].points
+    assert np.abs(carried[0] - drawn[0]).max() > 0.2
+
+
+def test_propose_without_a_drawn_slice_says_what_to_do(workspace: Workspace) -> None:
+    with pytest.raises(ValueError, match="Draw the contours of at least one slice"):
+        workspace.propose("small")
+
+
+def test_saving_a_proposed_slice_is_a_correction_of_its_neighbours_only(
+    workspace: Workspace, phantom: Phantom
+) -> None:
+    for k in (2, 6, 10):
+        workspace.save_slice("small", k, _true_points(phantom, k))
+    workspace.update_settings("small", [], (0, 11), "interpolate")
+    before = dict(workspace.propose("small").contour_set.slices)
+
+    after = workspace.save_slice("small", 8, _true_points(phantom, 8, shift=3.0)).contour_set
+
+    assert after.slices[8].status == "drawn"
+    for k in (0, 1, 2, 3, 4, 5, 6, 10, 11):
+        assert after.slices[k] is before[k]
+    for k in (7, 9):
+        assert after.slices[k] is not before[k]
+
+
+def test_drawing_a_new_slice_outside_the_filled_range_proposes_again(
+    workspace: Workspace, phantom: Phantom
+) -> None:
+    workspace.save_slice("small", 5, _true_points(phantom, 5))
+    workspace.update_settings("small", [], (4, 7), "interpolate")
+    workspace.propose("small")
+
+    state = workspace.save_slice("small", 10, _true_points(phantom, 10))
+
+    assert sorted(state.contour_set.slices) == [4, 5, 6, 7, 8, 9, 10]
+    assert state.contour_set.slices[10].status == "drawn"
+
+
+def test_removing_a_drawn_slice_clears_the_proposals(
+    workspace: Workspace, phantom: Phantom
+) -> None:
+    workspace.save_slice("small", 3, _true_points(phantom, 3))
+    workspace.save_slice("small", 8, _true_points(phantom, 8))
+    workspace.update_settings("small", [], (0, 11), "interpolate")
+    workspace.propose("small")
+
+    state = workspace.remove_slice("small", 8)
+
+    assert list(state.contour_set.slices) == [3]
+    assert not state.has_proposals
+
+
+def test_changing_the_settings_clears_the_proposals_and_keeps_the_drawings(
+    workspace: Workspace, phantom: Phantom
+) -> None:
+    workspace.save_slice("small", 3, _true_points(phantom, 3))
+    workspace.update_settings("small", [], (0, 11), "interpolate")
+    workspace.propose("small")
+
+    state = workspace.update_settings("small", [6, 7], (1, 9), "carry")
+
+    assert list(state.contour_set.slices) == [3]
+    assert state.contour_set.lesion_slices == frozenset({6, 7})
+    assert state.slice_range == (1, 9)
+    assert state.method == "carry"
+
+
+@pytest.mark.parametrize(
+    ("slice_range", "method", "message"),
+    [
+        ((0, 12), "carry", "does not fit the scan"),
+        ((5, 2), "carry", "does not fit the scan"),
+        ((0, 11), "guess", "Unknown method"),
+    ],
+)
+def test_settings_that_make_no_sense_are_refused(
+    workspace: Workspace, slice_range: tuple[int, int], method: str, message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        workspace.update_settings("small", [], slice_range, method)
+
+
+def test_lesion_slices_are_marked_for_a_check_in_the_proposal(
+    workspace: Workspace, phantom: Phantom
+) -> None:
+    workspace.save_slice("small", 3, _true_points(phantom, 3))
+    workspace.save_slice("small", 8, _true_points(phantom, 8))
+    workspace.update_settings("small", [5], (0, 11), "interpolate")
+
+    state = workspace.propose("small")
+
+    assert "lesion" in state.contour_set.slices[5].check_reasons
+
+
+def test_reset_forgets_everything_and_removes_the_file(
+    workspace: Workspace, phantom: Phantom
+) -> None:
+    workspace.save_slice("small", 5, _true_points(phantom, 5))
+
+    state = workspace.reset("small")
+
+    assert state.contour_set.slices == {}
+    assert not (workspace.drawings_folder / "small.json").exists()
+
+
+def test_without_a_drawings_folder_nothing_is_written(phantom: Phantom, tmp_path: Path) -> None:
+    workspace = Workspace([ScanSource("small", "small phantom", lambda: phantom.volume)])
+
+    workspace.save_slice("small", 5, _true_points(phantom, 5))
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_contour_file_text_is_a_contour_file(
+    workspace: Workspace, phantom: Phantom, tmp_path: Path
+) -> None:
+    workspace.save_slice("small", 5, _true_points(phantom, 5))
+    path = tmp_path / "download.json"
+
+    path.write_text(workspace.contour_file_text("small"), encoding="utf-8")
+
+    assert list(read_contour_set(path).slices) == [5]
+
+
+def test_proposals_have_few_enough_control_points_to_correct_by_hand(
+    workspace: Workspace, phantom: Phantom
+) -> None:
+    workspace.save_slice("small", 5, _true_points(phantom, 5))
+
+    state = workspace.propose("small")
+
+    counts = [
+        len(contour.points)
+        for record in state.contour_set.slices.values()
+        if record.status != "drawn"
+        for contour in record.contours.values()
+    ]
+    assert max(counts) <= PAGE_MAX_CONTROL_POINTS

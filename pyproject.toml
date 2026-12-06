@@ -17,12 +17,17 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["ruff", "pytest"]
-# The demo notebook is the only place that uses these. The package never imports them.
-demo = ["ipywidgets", "jupyterlab"]
+# The tests of the trial page need the demo libraries as well.
+dev = ["ruff", "pytest", "httpx"]
+# Only the demo notebook and the trial page in cortexlocal_demo use these. The
+# cortexlocal_tracking package never imports them.
+demo = ["ipywidgets", "jupyterlab", "fastapi", "uvicorn"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+cortexlocal_demo = ["static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -30,6 +30,7 @@ ENV/
 # Environment / secrets
 .env
 .env.*
+!.env.example
 
 # OS files
 .DS_Store
@@ -52,3 +53,6 @@ reports/tracking/*.csv
 # Large local images / archives
 environment/images/*.tar
 *.tar
+
+# Contours drawn on the trial page
+drawings/

@@ -26,6 +26,36 @@ Without `SCANS_DIR` the demo shows the toy scan in `data/` only.
 
 The scans are mounted read-only and never copied into the repository. Clear the notebook outputs before committing, because an output is a picture of a scan.
 
+## Draw and try it on the trial page
+
+The trial page lets a person draw the contours of one or two slices, ask for proposals on the others, correct them and download the result. The folders it uses are named in a `.env` file beside `compose.yaml`, which is never committed. Copy `.env.example` to `.env` to begin with. Then start the page and open http://127.0.0.1:8000:
+
+```bash
+docker compose up page
+```
+
+Everything drawn is saved to the drawings folder after each change, as one contour file for each scan, and is read back at the next start.
+
+### Share the page with the lab
+
+Add a password of your own to the `.env` file, 12 characters or more:
+
+```
+PAGE_PASSWORD=your-own-long-password
+```
+
+Then start the page with a temporary public address:
+
+```bash
+./share.sh
+```
+
+It prints a `https://....trycloudflare.com` link. A visitor must type the password before anything is shown. Send the link and the password separately.
+
+- The link works while this computer is on and the page is running. It changes at every start.
+- The scans pass through Cloudflare on their way to the visitor. Share only what the lab agrees to share.
+- Stop sharing with `docker compose --profile share down`.
+
 ## Develop
 
 ```bash

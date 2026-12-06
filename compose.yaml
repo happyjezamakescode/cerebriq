@@ -11,3 +11,33 @@ services:
       - .:/home/jovyan/work
       # Scans stay outside the repository and are mounted read-only.
       - ${SCANS_DIR:-./data}:/home/jovyan/scans:ro
+
+  page:
+    build: .
+    image: cortexlocal-tracking:dev
+    # The proxy headers tell the page that a visitor arrived over https through the tunnel.
+    command: >
+      uvicorn --factory cortexlocal_demo.app:create_app_from_environment
+      --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips *
+    ports:
+      # Reachable from this computer only.
+      - "127.0.0.1:${PAGE_PORT:-8000}:8000"
+    environment:
+      CORTEXLOCAL_SCANS: /home/jovyan/scans
+      CORTEXLOCAL_DRAWINGS: /home/jovyan/drawings
+      # Without a password there is no login and the page refuses to be shared.
+      CORTEXLOCAL_PAGE_PASSWORD: ${PAGE_PASSWORD:-}
+    volumes:
+      - .:/home/jovyan/work
+      - ${SCANS_DIR:-./data}:/home/jovyan/scans:ro
+      # What is drawn on the page is real annotation. It stays outside the repository.
+      - ${DRAWINGS_DIR:-./drawings}:/home/jovyan/drawings
+
+  # Started only by ./share.sh, which first checks that a password is set. It
+  # gives the page a temporary public address.
+  tunnel:
+    profiles: ["share"]
+    image: cloudflare/cloudflared:2026.12.0
+    command: tunnel --no-autoupdate --url http://page:8000
+    depends_on:
+      - page
