@@ -15,7 +15,10 @@ if [ -z "$password" ] || [ "$password" = "change-me" ] || [ "${#password}" -lt 1
 fi
 
 # Only the page and its tunnel are started. The notebook demo is not part of sharing.
-docker compose --profile share up --detach --build page tunnel
+docker compose --profile share up --detach --build page
+# A tunnel left over from before a restart keeps an address that no longer
+# works, so the tunnel always starts afresh.
+docker compose --profile share up --detach --force-recreate --no-deps tunnel
 
 echo "Waiting for the public address..."
 attempt=0
