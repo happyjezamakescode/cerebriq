@@ -22,7 +22,26 @@ Taken with the user on 5 December 2026. They override the older text wherever th
 - **Lab scans.** Four scans of two mice at two time points were supplied as NIfTI-1 files without an extension: 256 x 256 x 24 voxels of 0.078 x 0.078 x 0.5 mm. They hold no contours. Slice 0 is caudal and slice 23 is rostral. They stay outside git.
 - **Annotated data.** The lab has annotated slices for about 15 mice, to be used later. Their format has not been seen. One sample file would also settle how CortexLocal stores contours.
 - **Trial page.** Decided on 5 December 2026: the neuroscientist gets a web page to draw one or two slices on a scan, ask for proposals, correct them and download the contours. This overrides the line on a graphical interface under "Out of scope". It lives in the separate package `cortexlocal_demo`, is shared through a temporary Cloudflare link behind a password, and may show the lab scans. It is a trial for feedback and first real contours, and it does not replace CortexLocal.
-- **Animal's left.** Not confirmed. In all four lab scans the lesion is on the low-`x` side, so knowing which hemisphere receives the impact settles it.
+- **Animal's left.** Not needed. The module must work for an impact on either hemisphere and for no impact, so it treats both sides alike, keeps the names `image_left` and `image_right`, and never assumes where a lesion is. Marking lesion slices stays optional.
+- **Number of drawn slices.** As few as give a good result. The user can draw more slices and propose again whenever more precision is needed.
+- **Answers from the lab, December 2026.**
+  - Contours start at a vertical line on the midline and end at a horizontal line. The user chooses the height of the horizontal line, and the rhinal fissure is a good landmark for it but not a fixed one. The lines are the same on every slice and CortexLocal does not save them. They guide the eye only.
+  - Every third slice drawn would already be welcome.
+  - Every slice is inspected in any case, so the marks set the order of attention and not what to skip.
+  - Where cortex is lost completely, the two contours overlap and lie on the corpus callosum.
+  - Unchecked slices count in the results, with a note such as the share of slices verified by the user.
+  - The lab will draw five to ten scans in full as the test set.
+- **Later iteration, to suggest to the lab.** Let the module take any number of named contours, open or closed, so that it can serve other brain structures, and keep the four open cortical contours as one preset. CortexLocal stores a slice as two lines for each hemisphere. The lab has not yet said whether other outlines would be useful. Version 1 keeps the four open contours.
+- **Trial feedback.** The first tester reported a black picture on every slice but the first one. It was not reproduced in Chromium or Safari. The tester also traced the outer and inner boundary of both hemispheres as one closed loop in a single contour, so the page did not make the four open contours clear. The page now steps through the four contours with a sketch, refuses a contour that loops, crosses itself or runs into the other hemisphere, and shows a notice while a picture is loading. The limits of those rules are working defaults in `cortexlocal_demo/guidance.py`.
+- **Second round of answers and the CortexLocal project file, December 2026.**
+  - The lab corrected a proposal on every slice, by two or three points each, and found that faster than drawing from scratch. The outer contour was the one most often wrong. The black picture came from a session that had been logged out.
+  - The refusal on the lesion slice was most likely a fault of the page: a new point always joined the end of the line, so a point added in the middle made the line run back. A new point now goes beside the point last drawn or clicked, on the side nearer to the click. The refused drawing itself was not seen.
+  - The page shows a vertical line for the midline and a horizontal line for the lower margin. One pair holds for the whole scan, and a slice can have its own pair, because a tilted brain moves the midline. Nothing is computed from the lines yet. They are held in `cortexlocal_demo/lines.py` and saved beside the drawings.
+  - Where the cortex is partly lost, the contours go where the border of the cortex is seen. No special rule is needed.
+  - The lab sent one project file of format `CortexLocal-1`. For each slice it holds the letters `L` and `R`, and for each an `outer` and an `inner` list of `(x, y)` points. `cortexlocal_tracking/cortexlocal_project.py` reads it and writes contours back into it, leaving its other fields as they are. Laid over the scan it was drawn on, the contours sit on the cortex.
+  - Three things about that file are read from the one example and not yet confirmed by the lab. Each is held in one place in `cortexlocal_project.py`: the points are stored in clicked order and drawn ordered along `x`, `L` is the low-`x` half of the picture, and slice numbers count from 0.
+  - A proposed contour that turns back along `x` near its lateral end would be drawn differently by CortexLocal if it orders points along `x`. This is not handled yet.
+  - Still to do from this round: use the lines to end the proposals, and a lighter way to choose among the four contours.
 
 ## Background
 
@@ -227,7 +246,7 @@ The phantom needs boundaries that are known exactly on every slice and that chan
 
 ## Open questions for the user
 
-These were asked before increment 0. The answers are in the section on decisions so far. Still open: the CortexLocal contour format, the animal's left, the format of the annotated slices, and the six points with the lab.
+These were asked before increment 0. The answers are in the section on decisions so far. Still open: the three unconfirmed points about the CortexLocal project file, listed under the second round of answers, and the format of the annotated slices.
 
 1. Where is the CortexLocal code, and how does it store contours: file format, coordinate convention and curve parameter?
 2. Should the work continue inside the prototype repository, or start as a new package in this folder?

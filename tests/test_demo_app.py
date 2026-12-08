@@ -201,3 +201,104 @@ def test_the_page_and_its_files_are_served(client: TestClient) -> None:
     assert 'src="/static/app.js"' in page.text
     assert script.status_code == 200
     assert styles.status_code == 200
+
+
+def test_check_names_the_contour_that_cannot_be_used(client: TestClient) -> None:
+    loop = [[60, 20], [40, 22], [25, 40], [30, 44], [42, 30], [58, 27]]
+    good = [[60, 20], [80, 22], [95, 40]]
+
+    reply = client.post(
+        "/api/scans/small/check",
+        json={"contours": {"image_left/outer": loop, "image_right/outer": good}},
+    )
+
+    assert reply.status_code == 200
+    problems = reply.json()["problems"]
+    assert list(problems) == ["image_left/outer"]
+    assert "like a loop" in problems["image_left/outer"]
+
+
+def test_check_of_an_unknown_contour_gives_a_400(client: TestClient) -> None:
+    reply = client.post("/api/scans/small/check", json={"contours": {"left": [[1, 1], [2, 2]]}})
+
+    assert reply.status_code == 400
+    assert "Unknown contour" in reply.json()["detail"]
+
+
+def test_saving_a_loop_gives_a_400_that_names_the_contour(client: TestClient) -> None:
+    loop = [[60, 20], [40, 22], [25, 40], [30, 44], [42, 30], [58, 27]]
+
+    reply = client.put("/api/scans/small/slices/5", json={"contours": {"image_left/outer": loop}})
+
+    assert reply.status_code == 400
+    assert reply.json()["detail"].startswith("Left, outer: ")
+    assert client.get("/api/scans/small").json()["slices"] == {}
+
+
+def test_the_state_carries_no_problems_for_good_contours(
+    client: TestClient, phantom: Phantom
+) -> None:
+    state = client.put("/api/scans/small/slices/5", json=_body(phantom, 5)).json()
+
+    assert state["slices"]["5"]["problems"] == {}
+
+
+@pytest.mark.parametrize("path", ["/", "/static/app.js", "/static/style.css"])
+def test_the_page_and_its_files_are_checked_again_on_every_visit(
+    client: TestClient, path: str
+) -> None:
+    assert client.get(path).headers["cache-control"] == "no-cache"
+
+
+def test_the_lines_can_be_moved_for_the_scan_and_for_one_slice(client: TestClient) -> None:
+    assert client.get("/api/scans/small/lines").json()["slices"] == {}
+
+    client.put("/api/scans/small/lines", json={"vertical_x": 62.0, "horizontal_y": 70.0})
+    reply = client.put(
+        "/api/scans/small/lines",
+        json={"vertical_x": 64.0, "horizontal_y": 70.0, "slice_index": 3},
+    )
+
+    assert reply.json() == {
+        "scan": {"vertical_x": 62.0, "horizontal_y": 70.0},
+        "slices": {"3": {"vertical_x": 64.0, "horizontal_y": 70.0}},
+    }
+    assert client.delete("/api/scans/small/lines/3").json()["slices"] == {}
+
+
+def test_lines_outside_the_picture_give_a_readable_refusal(client: TestClient) -> None:
+    reply = client.put("/api/scans/small/lines", json={"vertical_x": 900.0, "horizontal_y": 70.0})
+
+    assert reply.status_code == 400
+    assert "inside the picture" in reply.json()["detail"]
+
+
+def test_a_cortexlocal_project_is_opened_and_downloaded(
+    client: TestClient, phantom: Phantom
+) -> None:
+    contours = _body(phantom, 5)["contours"]
+    project = {
+        "format": "CortexLocal-1",
+        "view": {"axis": 2, "swap": False, "flipx": False, "flipy": False},
+        "contours": {
+            "5": {
+                "L": {"outer": contours["image_left/outer"]},
+                "R": {"outer": contours["image_right/outer"]},
+            }
+        },
+        "thickness_reference": "inner",
+    }
+
+    opened = client.post("/api/scans/small/cortexlocal", json=project)
+    downloaded = client.get("/api/scans/small/cortexlocal").json()
+
+    assert opened.json()["slices"]["5"]["status"] == "drawn"
+    assert downloaded["thickness_reference"] == "inner"
+    assert sorted(downloaded["contours"]["5"]) == ["L", "R"]
+
+
+def test_downloading_a_project_before_opening_one_says_what_to_do(client: TestClient) -> None:
+    reply = client.get("/api/scans/small/cortexlocal")
+
+    assert reply.status_code == 400
+    assert "Open the CortexLocal project" in reply.json()["detail"]

@@ -1,5 +1,6 @@
 """The scans a person can open and the contours drawn on each of them."""
 
+import json
 import re
 import tempfile
 import threading
@@ -9,7 +10,22 @@ from pathlib import Path
 
 import numpy as np
 
+from cortexlocal_demo.guidance import slice_problems
+from cortexlocal_demo.lines import (
+    GuideLines,
+    LinePair,
+    check_slice,
+    checked_pair,
+    default_lines,
+    read_lines,
+    write_lines,
+)
 from cortexlocal_tracking.contours import BOUNDARIES, SIDES, Contour, ContourSet, SliceRecord
+from cortexlocal_tracking.cortexlocal_project import (
+    check_project,
+    contour_set_from_project,
+    with_contours,
+)
 from cortexlocal_tracking.io import Volume, load_volume, read_contour_set, write_contour_set
 from cortexlocal_tracking.phantom import PhantomSpec, make_phantom
 from cortexlocal_tracking.propagate import (
@@ -28,6 +44,14 @@ PHANTOM_THIN_SLICES = (14, 20)
 # for few of them and accepts a looser fit than the module does by default.
 PAGE_CONTROL_POINT_TOLERANCE_VOXELS = 1.0
 PAGE_MAX_CONTROL_POINTS = 13
+
+# The names of the four contours as the page shows them.
+CONTOUR_LABELS = {
+    ("image_left", "outer"): "Left, outer",
+    ("image_left", "inner"): "Left, inner",
+    ("image_right", "outer"): "Right, outer",
+    ("image_right", "inner"): "Right, inner",
+}
 
 
 class UnknownScanError(KeyError):
@@ -132,6 +156,8 @@ class Workspace:
     drawings_folder: Path | None = None
     _volumes: dict[str, Volume] = field(default_factory=dict, repr=False)
     _states: dict[str, ScanState] = field(default_factory=dict, repr=False)
+    _lines: dict[str, GuideLines] = field(default_factory=dict, repr=False)
+    _projects: dict[str, dict] = field(default_factory=dict, repr=False)
     _lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
 
     def source(self, scan_id: str) -> ScanSource:
@@ -195,7 +221,8 @@ class Workspace:
 
         Raises:
             ValueError: If nothing was drawn, a name is unknown, a contour is
-                malformed or the slice is outside the volume.
+                malformed or is not an open line from the midline outwards, or
+                the slice is outside the volume.
         """
         with self._lock:
             state = self.state(scan_id)
@@ -329,6 +356,123 @@ class Workspace:
             write_contour_set(self.state(scan_id).contour_set, path)
             return path.read_text(encoding="utf-8")
 
+    def lines(self, scan_id: str) -> GuideLines:
+        """Give the midline and the lower margin of a scan.
+
+        Args:
+            scan_id: The short name of the scan.
+
+        Returns:
+            The lines, read from the drawings folder on first use if a file is there.
+        """
+        with self._lock:
+            if scan_id not in self._lines:
+                path = self._side_file(scan_id, "lines")
+                saved = path is not None and path.is_file()
+                self._lines[scan_id] = (
+                    read_lines(path) if saved else default_lines(self.volume(scan_id).data.shape)
+                )
+            return self._lines[scan_id]
+
+    def move_lines(self, scan_id: str, pair: LinePair, slice_index: int | None) -> GuideLines:
+        """Move the lines of a scan, or of one slice only.
+
+        Args:
+            scan_id: The short name of the scan.
+            pair: The new lines.
+            slice_index: The slice that gets lines of its own, or `None` to
+                move the lines of the scan.
+
+        Returns:
+            The new lines.
+
+        Raises:
+            ValueError: If a line lies outside the picture or the slice does not exist.
+        """
+        with self._lock:
+            lines = self.lines(scan_id)
+            shape = self.volume(scan_id).data.shape
+            checked_pair(pair, shape)
+            if slice_index is None:
+                lines.scan = pair
+            else:
+                check_slice(slice_index, shape)
+                lines.slices[slice_index] = pair
+            self._write_lines(scan_id, lines)
+            return lines
+
+    def follow_scan_lines(self, scan_id: str, slice_index: int) -> GuideLines:
+        """Make a slice show the lines of the scan again.
+
+        Args:
+            scan_id: The short name of the scan.
+            slice_index: The slice whose own lines are forgotten.
+
+        Returns:
+            The new lines.
+        """
+        with self._lock:
+            lines = self.lines(scan_id)
+            lines.slices.pop(slice_index, None)
+            self._write_lines(scan_id, lines)
+            return lines
+
+    def import_cortexlocal(self, scan_id: str, project: dict) -> ScanState:
+        """Replace what is on a scan with the contours of a CortexLocal project.
+
+        The project is kept, so that the result can be put back into it.
+
+        Args:
+            scan_id: The short name of the scan.
+            project: The content of the project file.
+
+        Returns:
+            The new state, with every slice of the project as a drawn slice.
+
+        Raises:
+            ValueError: If the project is not understood or does not fit the scan.
+        """
+        with self._lock:
+            volume = self.volume(scan_id)
+            contour_set = contour_set_from_project(
+                project, volume.data.shape, volume.voxel_size_mm, self.source(scan_id).name
+            )
+            state = ScanState(contour_set, (0, volume.data.shape[2] - 1))
+            self._states[scan_id] = state
+            self._projects[scan_id] = project
+            self._write(scan_id, state)
+            path = self._side_file(scan_id, "cortexlocal")
+            if path is not None:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(project, indent=2) + "\n", encoding="utf-8")
+            return state
+
+    def cortexlocal_project(self, scan_id: str) -> dict:
+        """Give the CortexLocal project of a scan with the contours as they stand now.
+
+        Args:
+            scan_id: The short name of the scan.
+
+        Returns:
+            The project that was opened on this scan, holding every drawn and proposed slice.
+
+        Raises:
+            ValueError: If no project was opened on this scan.
+        """
+        with self._lock:
+            state = self.state(scan_id)
+            if scan_id not in self._projects:
+                path = self._side_file(scan_id, "cortexlocal")
+                if path is None or not path.is_file():
+                    raise ValueError(
+                        "Open the CortexLocal project of this scan first. The download puts "
+                        "the contours back into that project, so that its other content is kept."
+                    )
+                project = json.loads(path.read_text(encoding="utf-8"))
+                check_project(project)
+                self._projects[scan_id] = project
+            return with_contours(self._projects[scan_id], state.contour_set)
+
     def _propose(self, scan_id: str, state: ScanState) -> None:
         drawn = _drawn_only(state.contour_set)
         first = min([state.slice_range[0], *drawn])
@@ -369,6 +513,18 @@ class Workspace:
             return None
         return self.drawings_folder / f"{scan_id}.json"
 
+    def _side_file(self, scan_id: str, kind: str) -> Path | None:
+        if self.drawings_folder is None:
+            return None
+        return self.drawings_folder / f"{scan_id}.{kind}.json"
+
+    def _write_lines(self, scan_id: str, lines: GuideLines) -> None:
+        path = self._side_file(scan_id, "lines")
+        if path is None:
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_lines(lines, path)
+
     def _write(self, scan_id: str, state: ScanState) -> None:
         path = self._file(scan_id)
         if path is None:
@@ -400,6 +556,9 @@ def _contours_from(points: dict[str, list]) -> dict[tuple[str, str], Contour]:
         contours[(side, boundary)] = Contour(np.asarray(values, dtype=float).reshape(-1, 2))
     if not contours:
         raise ValueError("Nothing was drawn on this slice. Draw at least one contour first.")
+    problems = slice_problems({name: contour.points for name, contour in contours.items()})
+    for (side, boundary), problem in problems.items():
+        raise ValueError(f"{CONTOUR_LABELS[(side, boundary)]}: {problem}")
     return contours
 
 

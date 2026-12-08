@@ -7,12 +7,14 @@ from pathlib import Path
 
 import matplotlib.image
 import numpy as np
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from cortexlocal_demo.auth import SESSION_COOKIE, LoginGuard, TooManyAttemptsError
+from cortexlocal_demo.guidance import slice_problems
+from cortexlocal_demo.lines import LinePair, lines_payload
 from cortexlocal_demo.workspace import (
     ScanState,
     UnknownScanError,
@@ -20,7 +22,7 @@ from cortexlocal_demo.workspace import (
     find_scan_sources,
     phantom_source,
 )
-from cortexlocal_tracking.contours import Contour, evaluate_curve
+from cortexlocal_tracking.contours import BOUNDARIES, SIDES, Contour, evaluate_curve
 from cortexlocal_tracking.io import Volume
 from cortexlocal_tracking.plotting import DISPLAY_PERCENTILES
 from cortexlocal_tracking.propagate import METHODS
@@ -33,6 +35,7 @@ STATIC_FOLDER = Path(__file__).parent / "static"
 
 # What a visitor may fetch before logging in: the login page and its styles.
 OPEN_PATHS = {"/login", "/static/style.css"}
+PAGE_PATHS = {"/", "/login"}
 
 # A request that came through a tunnel or another proxy carries one of these.
 PROXY_HEADERS = ("cf-connecting-ip", "x-forwarded-for")
@@ -62,6 +65,41 @@ class CurveBody(BaseModel):
     """Control points whose curve the page wants to show while a person draws."""
 
     points: list[tuple[float, float]]
+
+
+class CheckBody(BaseModel):
+    """The contours of one slice as they stand while a person draws."""
+
+    contours: dict[str, list[tuple[float, float]]]
+
+
+class LinesBody(BaseModel):
+    """The midline and the lower margin, for the scan or for one slice only."""
+
+    vertical_x: float
+    horizontal_y: float
+    slice_index: int | None = None
+
+
+def drawing_problems(contours: dict[str, list[tuple[float, float]]]) -> dict[str, str]:
+    """Say which contours being drawn on a slice the module could not use.
+
+    Args:
+        contours: Control points keyed by `"<side>/<boundary>"`.
+
+    Returns:
+        One sentence for each contour that has a problem, keyed like the input.
+
+    Raises:
+        ValueError: If a name is not a side and a boundary.
+    """
+    keyed = {}
+    for name, points in contours.items():
+        side, _, boundary = name.partition("/")
+        if side not in SIDES or boundary not in BOUNDARIES:
+            raise ValueError(f'Unknown contour "{name}". Use a name such as "image_left/outer".')
+        keyed[(side, boundary)] = np.asarray(points, dtype=float).reshape(-1, 2)
+    return {f"{side}/{boundary}": text for (side, boundary), text in slice_problems(keyed).items()}
 
 
 def slice_png(volume: Volume, slice_index: int) -> bytes:
@@ -121,9 +159,11 @@ def state_payload(state: ScanState) -> dict:
     voxel = contour_set.in_plane_voxel_size_mm
     slices = {}
     for k, record in contour_set.slices.items():
+        problems = slice_problems({name: c.points for name, c in record.contours.items()})
         slices[str(k)] = {
             "status": record.status,
             "check_reasons": list(record.check_reasons),
+            "problems": {f"{side}/{boundary}": text for (side, boundary), text in problems.items()},
             "contours": {
                 f"{side}/{boundary}": {
                     "points": np.round(contour.points, 2).tolist(),
@@ -158,6 +198,17 @@ def create_app(workspace: Workspace, password: str | None = None) -> FastAPI:
     """
     app = FastAPI(title="CortexLocal slice tracking, trial page", docs_url=None, redoc_url=None)
     guard = LoginGuard(password) if password else None
+
+    @app.middleware("http")
+    async def keep_the_page_fresh(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        reply = await call_next(request)
+        if request.url.path in PAGE_PATHS or request.url.path.startswith("/static/"):
+            # A browser must ask again each time, or it keeps showing an old
+            # page after the server has been updated.
+            reply.headers["Cache-Control"] = "no-cache"
+        return reply
 
     @app.middleware("http")
     async def require_login(
@@ -265,6 +316,32 @@ def create_app(workspace: Workspace, password: str | None = None) -> FastAPI:
     def curve(scan_id: str, body: CurveBody) -> dict:
         voxel = workspace.state(scan_id).contour_set.in_plane_voxel_size_mm
         return {"curve": curve_points(np.asarray(body.points, dtype=float), voxel)}
+
+    @app.post("/api/scans/{scan_id}/check")
+    def check(scan_id: str, body: CheckBody) -> dict:
+        workspace.source(scan_id)
+        return {"problems": drawing_problems(body.contours)}
+
+    @app.get("/api/scans/{scan_id}/lines")
+    def read_lines(scan_id: str) -> dict:
+        return lines_payload(workspace.lines(scan_id))
+
+    @app.put("/api/scans/{scan_id}/lines")
+    def move_lines(scan_id: str, body: LinesBody) -> dict:
+        pair = LinePair(body.vertical_x, body.horizontal_y)
+        return lines_payload(workspace.move_lines(scan_id, pair, body.slice_index))
+
+    @app.delete("/api/scans/{scan_id}/lines/{slice_index}")
+    def follow_scan_lines(scan_id: str, slice_index: int) -> dict:
+        return lines_payload(workspace.follow_scan_lines(scan_id, slice_index))
+
+    @app.post("/api/scans/{scan_id}/cortexlocal")
+    def import_cortexlocal(scan_id: str, project: dict = Body(...)) -> dict:  # noqa: B008
+        return state_payload(workspace.import_cortexlocal(scan_id, project))
+
+    @app.get("/api/scans/{scan_id}/cortexlocal")
+    def cortexlocal_project(scan_id: str) -> dict:
+        return workspace.cortexlocal_project(scan_id)
 
     @app.get("/api/scans/{scan_id}/download")
     def download(scan_id: str) -> Response:

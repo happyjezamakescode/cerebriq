@@ -1,12 +1,18 @@
 "use strict";
 
-// The four contours of a slice, in the order of their buttons.
+// The four contours of a slice, in the order of their buttons and of drawing.
+// The buttons sit in two columns, so the outer pair fills the top row and the
+// inner pair the row below, as the boundaries lie in the picture.
 const CONTOURS = [
-  { name: "image_left/outer", label: "Left, outer", boundary: "outer" },
-  { name: "image_left/inner", label: "Left, inner", boundary: "inner" },
-  { name: "image_right/outer", label: "Right, outer", boundary: "outer" },
-  { name: "image_right/inner", label: "Right, inner", boundary: "inner" },
+  { name: "image_left/outer", label: "Left, outer", boundary: "outer", side: "left" },
+  { name: "image_right/outer", label: "Right, outer", boundary: "outer", side: "right" },
+  { name: "image_left/inner", label: "Left, inner", boundary: "inner", side: "left" },
+  { name: "image_right/inner", label: "Right, inner", boundary: "inner", side: "right" },
 ];
+const BOUNDARY_TEXT = {
+  outer: "the outer boundary, at the surface of the brain",
+  inner: "the inner boundary, on the deep side of the cortex",
+};
 const COLORS = { outer: "#ffb000", inner: "#40b0ff" };
 const STATUS_TEXT = {
   drawn: "Drawn by a person.",
@@ -28,6 +34,10 @@ const METHOD_TEXT = {
 const POINT_RADIUS = 4;
 const GRAB_RADIUS = 9;
 const CURVE_DELAY_MS = 120;
+const CHECK_DELAY_MS = 250;
+const LINE_COLOR = "#e0e0e0";
+const HANDLE_SIZE = 9;
+const HANDLE_GRAB_RADIUS = 14;
 
 const el = (id) => document.getElementById(id);
 const canvas = el("canvas");
@@ -43,10 +53,20 @@ const view = {
   drafts: {},
   // Curves of the edits, by slice and contour name. Missing until the server answers.
   draftCurves: {},
+  // What the server said is wrong with the edits, by slice and contour name.
+  draftProblems: {},
   // Choices made on the page that the server has not been told yet.
   settings: null,
   images: {},
+  // The last picture that was shown, kept on screen while the next one arrives.
+  lastImage: null,
   dragging: null,
+  // The point last drawn or grabbed, as { slice, name, index }. A new point goes next to it.
+  touched: null,
+  // The midline and the lower margin: one pair for the scan, and slices that have their own.
+  lines: null,
+  showLines: true,
+  draggingLine: null,
   busy: false,
 };
 
@@ -61,7 +81,9 @@ async function api(path, options = {}) {
   }
   const body = await reply.json();
   if (!reply.ok) {
-    throw new Error(body.detail || "The server could not do that.");
+    // A request the server could not read comes back as a list, which is no message for a person.
+    const detail = typeof body.detail === "string" ? body.detail : null;
+    throw new Error(detail || "The server could not do that. Reload the page and try again.");
   }
   return body;
 }
@@ -105,8 +127,12 @@ async function openScan(scanId) {
     view.scanId = scanId;
     view.drafts = {};
     view.draftCurves = {};
+    view.draftProblems = {};
     view.images = {};
+    view.lastImage = null;
+    view.touched = null;
     takeServerState(await api(`/api/scans/${scanId}`));
+    view.lines = await api(`/api/scans/${scanId}/lines`);
     const nSlices = view.server.shape[2];
     el("slice").max = nSlices - 1;
     view.slice = Math.floor(nSlices / 2);
@@ -148,6 +174,7 @@ function startDraft(k) {
   const points = {};
   const curves = {};
   const record = serverSlice(k);
+  view.draftProblems[k] = { ...((record && record.problems) || {}) };
   for (const [name, contour] of Object.entries(record ? record.contours : {})) {
     points[name] = contour.points.map((p) => [...p]);
     curves[name] = contour.curve;
@@ -160,6 +187,16 @@ function startDraft(k) {
 function dropDraft(k) {
   delete view.drafts[k];
   delete view.draftCurves[k];
+  delete view.draftProblems[k];
+}
+
+// What is wrong with the contours shown on a slice, by contour name.
+function shownProblems(k) {
+  if (hasDraft(k)) {
+    return view.draftProblems[k] || {};
+  }
+  const record = serverSlice(k);
+  return record ? record.problems || {} : {};
 }
 
 function settingsChanged() {
@@ -180,6 +217,7 @@ function refreshCurve(k, name) {
   const key = `${k}/${name}`;
   (view.draftCurves[k] = view.draftCurves[k] || {})[name] = null;
   clearTimeout(curveTimers[key]);
+  refreshProblems(k);
   const points = (view.drafts[k] || {})[name] || [];
   if (points.length < 2) {
     return;
@@ -201,6 +239,34 @@ function refreshCurve(k, name) {
       say(error.message, true);
     }
   }, CURVE_DELAY_MS);
+}
+
+const checkTimers = {};
+
+// Ask the server whether the edits of a slice are contours the module can use.
+function refreshProblems(k) {
+  clearTimeout(checkTimers[k]);
+  const contours = {};
+  for (const [name, points] of Object.entries(view.drafts[k] || {})) {
+    if (points.length >= 2) {
+      contours[name] = points;
+    }
+  }
+  const sent = JSON.stringify({ contours });
+  checkTimers[k] = setTimeout(async () => {
+    try {
+      const reply = await api(`/api/scans/${view.scanId}/check`, {
+        method: "POST",
+        body: sent,
+      });
+      if (hasDraft(k)) {
+        view.draftProblems[k] = reply.problems;
+        draw();
+      }
+    } catch (error) {
+      say(error.message, true);
+    }
+  }, CHECK_DELAY_MS);
 }
 
 // ---- Drawing -----------------------------------------------------------
@@ -230,10 +296,51 @@ function sliceImage(k) {
   if (!view.images[k]) {
     const image = new Image();
     image.onload = draw;
+    image.onerror = () => {
+      image.failed = true;
+      draw();
+    };
     image.src = `/api/scans/${view.scanId}/slices/${k}.png`;
     view.images[k] = image;
   }
   return view.images[k];
+}
+
+function imageReady(image) {
+  return image.complete && image.naturalWidth > 0;
+}
+
+// Fetch the slices beside this one ahead of time, so that moving on is not a wait.
+function preloadNeighbours(k) {
+  for (const other of [k - 1, k + 1]) {
+    if (other >= 0 && other < view.server.shape[2]) {
+      sliceImage(other);
+    }
+  }
+}
+
+// The picture of a slice, or a notice over the previous picture while it is on its way.
+function drawPicture(k) {
+  const image = sliceImage(k);
+  if (imageReady(image)) {
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    view.lastImage = image;
+    preloadNeighbours(k);
+    return true;
+  }
+  if (view.lastImage) {
+    context.globalAlpha = 0.25;
+    context.drawImage(view.lastImage, 0, 0, canvas.width, canvas.height);
+    context.globalAlpha = 1;
+  }
+  const notice = image.failed
+    ? `The picture of slice ${k} did not arrive. Click here to try again.`
+    : `Loading the picture of slice ${k}…`;
+  context.font = "600 16px system-ui, sans-serif";
+  context.textAlign = "center";
+  context.fillStyle = image.failed ? "#ff8a80" : "#ffffff";
+  context.fillText(notice, canvas.width / 2, canvas.height / 2);
+  return false;
 }
 
 function lineStyle(status, isDraft) {
@@ -254,9 +361,10 @@ function draw() {
   canvas.width = Math.round(nx * view.zoom);
   canvas.height = Math.round(ny * scaleY());
   context.clearRect(0, 0, canvas.width, canvas.height);
-  const image = sliceImage(view.slice);
-  if (image.complete && image.naturalWidth) {
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  if (!drawPicture(view.slice)) {
+    // Contours over the wrong picture would mislead, so they wait for the right one.
+    refreshControls();
+    return;
   }
 
   const record = serverSlice(view.slice);
@@ -276,6 +384,7 @@ function draw() {
     line.forEach(([x, y], i) => (i ? context.lineTo(x, y) : context.moveTo(x, y)));
     context.stroke();
     context.setLineDash([]);
+    const touched = isActive ? touchedIndex(contour.name) : null;
     shown.points.map(toCanvas).forEach(([x, y], i) => {
       context.beginPath();
       context.arc(x, y, POINT_RADIUS + (isActive ? 1 : 0), 0, 2 * Math.PI);
@@ -284,9 +393,112 @@ function draw() {
       context.lineWidth = 1;
       context.strokeStyle = "#000000";
       context.stroke();
+      if (i === touched) {
+        context.beginPath();
+        context.arc(x, y, POINT_RADIUS + 5, 0, 2 * Math.PI);
+        context.lineWidth = 1.5;
+        context.strokeStyle = "#ffffff";
+        context.stroke();
+      }
     });
   }
+  drawLines();
   refreshControls();
+}
+
+// ---- The midline and the lower margin ----------------------------------
+
+function ownLines(k) {
+  return view.lines.slices[String(k)] || null;
+}
+
+function shownLines(k) {
+  return ownLines(k) || view.lines.scan;
+}
+
+// Where the two handles sit on the canvas: at the top of the midline and at the left of the margin.
+function lineHandles() {
+  const lines = shownLines(view.slice);
+  const [x, y] = toCanvas([lines.vertical_x, lines.horizontal_y]);
+  return { vertical: [x, HANDLE_SIZE], horizontal: [HANDLE_SIZE, y] };
+}
+
+function drawLines() {
+  if (!view.showLines || !view.lines) {
+    return;
+  }
+  const handles = lineHandles();
+  const [x] = handles.vertical;
+  const y = handles.horizontal[1];
+  context.strokeStyle = LINE_COLOR;
+  context.lineWidth = 1;
+  context.setLineDash(ownLines(view.slice) ? [2, 3] : [8, 5]);
+  context.beginPath();
+  context.moveTo(x, 0);
+  context.lineTo(x, canvas.height);
+  context.moveTo(0, y);
+  context.lineTo(canvas.width, y);
+  context.stroke();
+  context.setLineDash([]);
+  context.fillStyle = LINE_COLOR;
+  for (const [hx, hy] of Object.values(handles)) {
+    context.fillRect(hx - HANDLE_SIZE / 2, hy - HANDLE_SIZE / 2, HANDLE_SIZE, HANDLE_SIZE);
+    context.strokeStyle = "#000000";
+    context.strokeRect(hx - HANDLE_SIZE / 2, hy - HANDLE_SIZE / 2, HANDLE_SIZE, HANDLE_SIZE);
+  }
+}
+
+function handleUnder(x, y) {
+  if (!view.showLines || !view.lines) {
+    return null;
+  }
+  for (const [kind, [hx, hy]] of Object.entries(lineHandles())) {
+    if (Math.hypot(hx - x, hy - y) <= HANDLE_GRAB_RADIUS) {
+      return kind;
+    }
+  }
+  return null;
+}
+
+// A line moved on a slice of its own, or with the box ticked, moves on that slice only.
+function movesThisSliceOnly() {
+  return el("lines-this-slice").checked || Boolean(ownLines(view.slice));
+}
+
+function moveLine(kind, x, y) {
+  const [vx, vy] = toVoxel(x, y);
+  const [nx, ny] = view.server.shape;
+  const lines = { ...shownLines(view.slice) };
+  if (kind === "vertical") {
+    lines.vertical_x = Math.min(Math.max(vx, 0), nx - 1);
+  } else {
+    lines.horizontal_y = Math.min(Math.max(vy, 0), ny - 1);
+  }
+  if (movesThisSliceOnly()) {
+    view.lines.slices[String(view.slice)] = lines;
+  } else {
+    view.lines.scan = lines;
+  }
+}
+
+async function sendLines() {
+  const k = view.slice;
+  const own = ownLines(k);
+  try {
+    view.lines = await api(`/api/scans/${view.scanId}/lines`, {
+      method: "PUT",
+      body: JSON.stringify({ ...(own || view.lines.scan), slice_index: own ? k : null }),
+    });
+  } catch (error) {
+    say(error.message, true);
+  }
+  draw();
+}
+
+async function followScanLines() {
+  await withBusy("", async () => {
+    view.lines = await api(`/api/scans/${view.scanId}/lines/${view.slice}`, { method: "DELETE" });
+  });
 }
 
 // ---- Controls ----------------------------------------------------------
@@ -338,7 +550,9 @@ function refreshStatus() {
   const reasons = el("reasons");
   reasons.replaceChildren();
   if (hasDraft(view.slice)) {
-    el("status").textContent = "Unsaved changes. Save the slice to keep them.";
+    el("status").textContent = Object.keys(shownProblems(view.slice)).length
+      ? "Unsaved changes. A contour needs redrawing before the slice can be saved."
+      : "Unsaved changes. Save the slice to keep them.";
     return;
   }
   if (!record) {
@@ -346,11 +560,45 @@ function refreshStatus() {
     return;
   }
   el("status").textContent = STATUS_TEXT[record.status];
+  for (const [name, problem] of Object.entries(record.problems || {})) {
+    const item = document.createElement("li");
+    item.textContent = `${CONTOURS.find((c) => c.name === name).label}: ${problem}`;
+    reasons.append(item);
+  }
   for (const reason of record.check_reasons) {
     const item = document.createElement("li");
     item.textContent = REASON_TEXT[reason] || reason;
     reasons.append(item);
   }
+}
+
+function refreshGuide() {
+  const index = CONTOURS.findIndex((c) => c.name === view.active);
+  const contour = CONTOURS[index];
+  const points = (shownContours(view.slice)[contour.name] || { points: [] }).points;
+  const problem = shownProblems(view.slice)[contour.name];
+  el("guide-step").textContent = `Contour ${index + 1} of 4: ${contour.label}`;
+  el("guide-text").textContent = points.length
+    ? `Carry on outwards to the ${contour.side} and stop where the ${contour.side} cortex ends. ` +
+      "The white point is the start."
+    : `Click first at the midline, on ${BOUNDARY_TEXT[contour.boundary]}. ` +
+      `Then click along it outwards to the ${contour.side}.`;
+  el("guide-problem").textContent = problem || "";
+  el("guide-problem").hidden = !problem;
+  for (const path of el("sketch").querySelectorAll("[data-name]")) {
+    path.classList.toggle("active", path.dataset.name === contour.name);
+  }
+  el("next-contour").disabled = view.busy || index === CONTOURS.length - 1 || points.length < 2;
+}
+
+function refreshLines() {
+  const own = Boolean(view.lines && ownLines(view.slice));
+  el("show-lines").checked = view.showLines;
+  el("lines-this-slice").disabled = own;
+  el("follow-scan-lines").disabled = view.busy || !own;
+  el("lines-note").textContent = own
+    ? "This slice has its own lines (dotted)."
+    : "This slice uses the lines of the scan (dashed).";
 }
 
 function refreshControls() {
@@ -374,12 +622,19 @@ function refreshControls() {
 
   for (const button of el("contour-buttons").children) {
     const points = (shownContours(k)[button.dataset.name] || { points: [] }).points;
+    const problem = shownProblems(k)[button.dataset.name];
     button.classList.toggle("active", button.dataset.name === view.active);
-    button.querySelector("small").textContent = points.length ? `${points.length} points` : "empty";
+    button.classList.toggle("problem", Boolean(problem));
+    button.querySelector("small").textContent = problem
+      ? "needs redrawing"
+      : points.length
+        ? `${points.length} ${points.length === 1 ? "point" : "points"}`
+        : "empty";
   }
 
   const hasPoints = Object.values(draft).some((points) => points.length);
-  el("save").disabled = view.busy || !hasDraft(k) || !hasPoints;
+  const hasProblems = Object.keys(shownProblems(k)).length > 0;
+  el("save").disabled = view.busy || !hasDraft(k) || !hasPoints || hasProblems;
   el("save").textContent =
     record && record.status !== "drawn" ? "Save this correction" : "Save this slice";
   el("discard").disabled = view.busy || !hasDraft(k);
@@ -387,7 +642,8 @@ function refreshControls() {
   el("clear-contour").disabled = view.busy || !activePoints.length;
   el("copy-nearest").disabled = view.busy || !drawnSlices.length;
   el("remove-slice").disabled = view.busy || !record || record.status !== "drawn";
-  el("propose").disabled = view.busy || (!drawnSlices.length && !hasPoints);
+  el("propose").disabled =
+    view.busy || (!drawnSlices.length && !hasPoints) || (hasDraft(k) && hasProblems);
   el("propose").textContent =
     view.server.has_proposals && !settingsChanged() ? "Propose again" : "Propose contours";
   el("reset").disabled = view.busy;
@@ -395,6 +651,8 @@ function refreshControls() {
 
   refreshChips();
   refreshStatus();
+  refreshGuide();
+  refreshLines();
 }
 
 function goToSlice(k) {
@@ -425,29 +683,97 @@ function pointUnder(x, y) {
   return null;
 }
 
+// The index of the point a new one goes next to, if it lies on this contour of this slice.
+function touchedIndex(name) {
+  const touched = view.touched;
+  const points = (shownContours(view.slice)[name] || { points: [] }).points;
+  if (!touched || touched.slice !== view.slice || touched.name !== name) {
+    return null;
+  }
+  return touched.index < points.length ? touched.index : null;
+}
+
+// How far a click is from the stretch between two points, and where along it the nearest spot lies.
+function toSegment(click, a, b) {
+  const [ax, ay] = toCanvas(a);
+  const [bx, by] = toCanvas(b);
+  const lengthSquared = (bx - ax) ** 2 + (by - ay) ** 2 || 1;
+  const along = ((click[0] - ax) * (bx - ax) + (click[1] - ay) * (by - ay)) / lengthSquared;
+  const t = Math.min(Math.max(along, 0), 1);
+  return { t, distance: Math.hypot(click[0] - ax - t * (bx - ax), click[1] - ay - t * (by - ay)) };
+}
+
+// Where a clicked point goes in a contour. Beside the point last touched, it
+// goes on the side the click is nearer to. With no such point it goes into the
+// nearest stretch of the line. A click past an end makes the line longer there.
+function insertIndex(points, click, touched) {
+  if (points.length < 2) {
+    return points.length;
+  }
+  const first = touched === null ? 0 : Math.max(touched - 1, 0);
+  const last = touched === null ? points.length - 2 : Math.min(touched, points.length - 2);
+  let best = null;
+  for (let i = first; i <= last; i += 1) {
+    const found = toSegment(click, points[i], points[i + 1]);
+    if (!best || found.distance < best.distance) {
+      best = { ...found, i };
+    }
+  }
+  if (best.i === 0 && best.t === 0) {
+    return 0;
+  }
+  if (best.i === points.length - 2 && best.t === 1) {
+    return points.length;
+  }
+  return best.i + 1;
+}
+
 canvas.addEventListener("mousedown", (event) => {
   if (view.busy || event.button !== 0) {
     return;
   }
+  const image = sliceImage(view.slice);
+  if (!imageReady(image)) {
+    // Nothing is drawn on a picture that is not there. A failed one is fetched again.
+    if (image.failed) {
+      delete view.images[view.slice];
+      draw();
+    }
+    return;
+  }
   const [x, y] = mousePosition(event);
+  const handle = handleUnder(x, y);
+  if (handle) {
+    view.draggingLine = handle;
+    return;
+  }
   const hit = pointUnder(x, y);
   const draft = startDraft(view.slice);
   if (hit) {
     view.active = hit.name;
     view.dragging = hit;
+    view.touched = { slice: view.slice, ...hit };
   } else {
-    draft[view.active] = draft[view.active] || [];
-    draft[view.active].push(toVoxel(x, y));
+    const points = (draft[view.active] = draft[view.active] || []);
+    const index = insertIndex(points, [x, y], touchedIndex(view.active));
+    points.splice(index, 0, toVoxel(x, y));
+    view.touched = { slice: view.slice, name: view.active, index };
     refreshCurve(view.slice, view.active);
   }
   draw();
 });
 
 canvas.addEventListener("mousemove", (event) => {
+  const [x, y] = mousePosition(event);
+  if (view.draggingLine) {
+    moveLine(view.draggingLine, x, y);
+    draw();
+    return;
+  }
+  canvas.style.cursor = handleUnder(x, y) ? "move" : "";
   if (!view.dragging) {
     return;
   }
-  const [x, y] = mousePosition(event);
   const { name, index } = view.dragging;
   view.drafts[view.slice][name][index] = toVoxel(x, y);
   refreshCurve(view.slice, name);
@@ -456,6 +782,10 @@ canvas.addEventListener("mousemove", (event) => {
 
 window.addEventListener("mouseup", () => {
   view.dragging = null;
+  if (view.draggingLine) {
+    view.draggingLine = null;
+    sendLines();
+  }
 });
 
 canvas.addEventListener("contextmenu", (event) => {
@@ -468,6 +798,7 @@ canvas.addEventListener("contextmenu", (event) => {
     return;
   }
   startDraft(view.slice)[hit.name].splice(hit.index, 1);
+  view.touched = null;
   refreshCurve(view.slice, hit.name);
   draw();
 });
@@ -477,12 +808,14 @@ canvas.addEventListener("contextmenu", (event) => {
 function removeLastPoint() {
   const draft = startDraft(view.slice);
   (draft[view.active] || []).pop();
+  view.touched = null;
   refreshCurve(view.slice, view.active);
   draw();
 }
 
 function clearContour() {
   startDraft(view.slice)[view.active] = [];
+  view.touched = null;
   refreshCurve(view.slice, view.active);
   draw();
 }
@@ -503,6 +836,7 @@ function copyFromNearestDrawn() {
     view.drafts[view.slice][name] = contour.points.map((p) => [...p]);
     view.draftCurves[view.slice][name] = contour.curve;
   }
+  refreshProblems(view.slice);
   say(`Copied from slice ${drawn[0]}. Adjust the points, then save.`);
   draw();
 }
@@ -561,6 +895,52 @@ async function propose() {
   });
 }
 
+// ---- CortexLocal project files -----------------------------------------
+
+async function importProject(file) {
+  const hasWork = Object.keys(view.server.slices).length || Object.keys(view.drafts).length;
+  if (hasWork && !window.confirm("Replace everything on this scan with the project's contours?")) {
+    return;
+  }
+  await withBusy("Reading the project…", async () => {
+    let project;
+    try {
+      project = JSON.parse(await file.text());
+    } catch {
+      throw new Error("That file is not a project file. Pick the project.json from CortexLocal.");
+    }
+    takeServerState(
+      await api(`/api/scans/${view.scanId}/cortexlocal`, {
+        method: "POST",
+        body: JSON.stringify(project),
+      })
+    );
+    view.drafts = {};
+    view.draftCurves = {};
+    view.draftProblems = {};
+    view.touched = null;
+    const drawn = Object.keys(view.server.slices).map(Number);
+    say(`Project read: ${drawn.length} drawn slices. Propose the other slices when ready.`);
+    if (drawn.length) {
+      view.slice = drawn[0];
+    }
+  });
+}
+
+async function downloadProject() {
+  await withBusy("Preparing the project file…", async () => {
+    const project = await api(`/api/scans/${view.scanId}/cortexlocal`);
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(
+      new Blob([JSON.stringify(project, null, 2)], { type: "application/json" })
+    );
+    link.download = "project.json";
+    link.click();
+    URL.revokeObjectURL(link.href);
+    say("Project file downloaded. It holds every drawn and proposed slice.");
+  });
+}
+
 function setRange() {
   const last = view.server.shape[2] - 1;
   const clamp = (value) => Math.min(Math.max(Number(value) || 0, 0), last);
@@ -596,6 +976,11 @@ function wire() {
   });
   el("zoom-out").addEventListener("click", () => {
     view.zoom = Math.max(1, view.zoom - 0.5);
+    draw();
+  });
+  el("next-contour").addEventListener("click", () => {
+    const index = CONTOURS.findIndex((c) => c.name === view.active);
+    view.active = CONTOURS[Math.min(index + 1, CONTOURS.length - 1)].name;
     draw();
   });
   el("undo").addEventListener("click", removeLastPoint);
@@ -647,9 +1032,25 @@ function wire() {
       takeServerState(await api(`/api/scans/${view.scanId}/reset`, { method: "POST" }));
       view.drafts = {};
       view.draftCurves = {};
+      view.draftProblems = {};
+      view.touched = null;
       say("The scan is empty again.");
     });
   });
+  el("show-lines").addEventListener("change", (event) => {
+    view.showLines = event.target.checked;
+    draw();
+  });
+  el("follow-scan-lines").addEventListener("click", followScanLines);
+  el("import-project").addEventListener("click", () => el("project-file").click());
+  el("project-file").addEventListener("change", (event) => {
+    const [file] = event.target.files;
+    event.target.value = "";
+    if (file) {
+      importProject(file);
+    }
+  });
+  el("download-project").addEventListener("click", downloadProject);
   el("logout").addEventListener("click", async () => {
     await api("/logout", { method: "POST" });
     window.location.href = "/login";

@@ -39,8 +39,30 @@
     <aside>
       <section>
         <h2>1. Draw this slice</h2>
-        <p class="muted">Pick a contour, then click along it from the midline outwards. Drag a point to move it. Right-click a point to remove it.</p>
+        <p class="muted">A slice has four separate lines: an outer and an inner one for each half of the brain. Each is an open line that starts at the midline and runs outwards. Never trace around the cortex in one go.</p>
+        <svg id="sketch" class="sketch" viewBox="0 0 220 96" role="img" aria-label="Sketch of the four contours. It shows the order of drawing and is not anatomy.">
+          <line x1="110" y1="4" x2="110" y2="92" class="midline"/>
+          <path data-name="image_left/outer" class="outer" d="M106 14 C 70 12, 34 30, 26 80"/>
+          <path data-name="image_left/inner" class="inner" d="M106 32 C 80 30, 54 44, 48 80"/>
+          <path data-name="image_right/outer" class="outer" d="M114 14 C 150 12, 186 30, 194 80"/>
+          <path data-name="image_right/inner" class="inner" d="M114 32 C 140 30, 166 44, 172 80"/>
+          <circle cx="106" cy="14" r="3" class="start"/>
+          <circle cx="106" cy="32" r="3" class="start"/>
+          <circle cx="114" cy="14" r="3" class="start"/>
+          <circle cx="114" cy="32" r="3" class="start"/>
+          <text x="110" y="94" class="label">midline</text>
+          <text x="48" y="10" class="label">left of the picture</text>
+          <text x="172" y="10" class="label">right of the picture</text>
+        </svg>
+        <p class="muted">Sketch of the drawing order only. White points are the starts.</p>
         <div id="contour-buttons" class="contour-buttons"></div>
+        <div class="guide">
+          <strong id="guide-step"></strong>
+          <p id="guide-text"></p>
+          <p id="guide-problem" class="problem" role="alert" hidden></p>
+          <button id="next-contour">Done, next contour</button>
+        </div>
+        <p class="muted">Drag a point to move it. Right-click a point to remove it. A new point joins the ringed point, which is the last one you drew or clicked. Click a point first to add one beside it.</p>
         <div class="row">
           <button id="undo">Remove last point</button>
           <button id="clear-contour">Clear this contour</button>
@@ -58,6 +80,17 @@
       </section>
 
       <section>
+        <h2>Midline and lower margin</h2>
+        <label class="check"><input id="show-lines" type="checkbox" checked> Show the two lines</label>
+        <p class="muted">Drag the square at the top to put the vertical line on the midline, and the square at the left to set the height where the contours end. The lines show on every slice.</p>
+        <label class="check"><input id="lines-this-slice" type="checkbox"> Move them on this slice only</label>
+        <p id="lines-note" class="muted"></p>
+        <div class="row">
+          <button id="follow-scan-lines">Use the lines of the scan here again</button>
+        </div>
+      </section>
+
+      <section>
         <h2>2. Propose the other slices</h2>
         <div class="row">
           <label>Fill from slice <input id="range-first" type="number" min="0"></label>
@@ -70,7 +103,8 @@
         <div class="row">
           <button id="propose" class="primary">Propose contours</button>
         </div>
-        <p class="muted">Proposing takes a few seconds. To correct a proposal, drag its points and save the slice: only its neighbours are computed again.</p>
+        <p class="muted">One drawn slice is enough to start. Proposing takes a few seconds.</p>
+        <p class="muted">For more precision, draw one more slice where the proposals look worst and propose again. To correct a proposal, drag its points and save the slice: only its neighbours are computed again.</p>
       </section>
 
       <section>
@@ -85,7 +119,13 @@
           <a id="download" class="button" href="#">Download contour file</a>
           <button id="reset" class="danger">Start this scan again</button>
         </div>
-        <p class="muted">Lines: thick is drawn, thin is proposed, dashed is proposed and should be checked. Orange is the outer boundary, blue the inner one. Left and right are sides of the image. Which one is the animal's left is not confirmed.</p>
+        <div class="row">
+          <button id="import-project">Open a CortexLocal project</button>
+          <button id="download-project">Download as CortexLocal project</button>
+          <input id="project-file" type="file" accept=".json,application/json" hidden>
+        </div>
+        <p class="muted">Open the project.json of this scan to bring in the slices drawn in CortexLocal. The download puts every drawn and proposed slice back into that project.</p>
+        <p class="muted">Lines: thick is drawn, thin is proposed, dashed is proposed and should be checked. Orange is the outer boundary, blue the inner one. Left and right are sides of the picture.</p>
       </section>
     </aside>
   </main>

@@ -34,7 +34,13 @@ The trial page lets a person draw the contours of one or two slices, ask for pro
 docker compose up page
 ```
 
+A slice has four separate contours, each an open line from the midline outwards. The page steps through them and says so when a contour cannot be used, for instance when it is traced around the cortex as a loop.
+
 Everything drawn is saved to the drawings folder after each change, as one contour file for each scan, and is read back at the next start.
+
+The page also shows a vertical line for the midline and a horizontal line for the lower margin. Drag their squares to place them. They show on every slice, and a slice can have its own.
+
+To work on slices drawn in CortexLocal, open the `project.json` of the scan on the page. Its slices become drawn slices. The download puts every drawn and proposed slice back into that project, with its other content unchanged.
 
 ### Share the page with the lab
 
@@ -83,6 +89,7 @@ docker compose run --rm demo python -m cortexlocal_tracking.experiment
 | Path | What it holds |
 | --- | --- |
 | `src/cortexlocal_tracking/` | The module |
+| `src/cortexlocal_demo/` | The trial page |
 | `tests/` | One test file for each module file |
 | `notebooks/demo_viewer.ipynb` | The demo for the lab |
 | `examples/` | One illustrative contour file. It is not an anatomical annotation. |

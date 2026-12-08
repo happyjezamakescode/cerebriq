@@ -4,6 +4,7 @@ import nibabel as nib
 import numpy as np
 import pytest
 
+from cortexlocal_demo.lines import LinePair
 from cortexlocal_demo.workspace import (
     PAGE_MAX_CONTROL_POINTS,
     ScanSource,
@@ -290,3 +291,95 @@ def test_proposals_have_few_enough_control_points_to_correct_by_hand(
         for contour in record.contours.values()
     ]
     assert max(counts) <= PAGE_MAX_CONTROL_POINTS
+
+
+def test_a_contour_drawn_as_a_loop_is_refused_by_name(workspace: Workspace) -> None:
+    loop = [[60, 20], [40, 22], [25, 40], [30, 44], [42, 30], [58, 27]]
+
+    with pytest.raises(ValueError, match="Left, outer: .*like a loop"):
+        workspace.save_slice("small", 5, {"image_left/outer": loop})
+
+    assert workspace.state("small").contour_set.slices == {}
+
+
+def test_lines_start_at_a_default_and_are_kept_between_starts(
+    workspace: Workspace, phantom: Phantom
+) -> None:
+    assert workspace.lines("small").scan.vertical_x == 59.5
+
+    workspace.move_lines("small", LinePair(62.0, 70.0), None)
+    workspace.move_lines("small", LinePair(64.0, 70.0), 3)
+    again = Workspace(workspace.sources, drawings_folder=workspace.drawings_folder)
+
+    assert again.lines("small").on_slice(2) == LinePair(62.0, 70.0)
+    assert again.lines("small").on_slice(3) == LinePair(64.0, 70.0)
+
+
+def test_a_slice_can_follow_the_lines_of_the_scan_again(workspace: Workspace) -> None:
+    workspace.move_lines("small", LinePair(64.0, 70.0), 3)
+
+    lines = workspace.follow_scan_lines("small", 3)
+
+    assert lines.slices == {}
+
+
+def test_lines_outside_the_scan_are_refused(workspace: Workspace) -> None:
+    with pytest.raises(ValueError, match="inside the picture"):
+        workspace.move_lines("small", LinePair(500.0, 70.0), None)
+    with pytest.raises(ValueError, match="does not exist"):
+        workspace.move_lines("small", LinePair(60.0, 70.0), 40)
+
+
+def _project(phantom: Phantom, slice_index: int) -> dict:
+    sides: dict = {"L": {}, "R": {}}
+    for (side, boundary), contour in phantom.truth.slices[slice_index].contours.items():
+        letter = "L" if side == "image_left" else "R"
+        sides[letter][boundary] = contour.points[::-4].tolist()
+    return {
+        "format": "CortexLocal-1",
+        "project_name": "small",
+        "view": {"axis": 2, "swap": False, "flipx": False, "flipy": False},
+        "contours": {str(slice_index): sides},
+        "margin_vox": 0,
+    }
+
+
+def test_a_cortexlocal_project_becomes_drawn_slices(workspace: Workspace, phantom: Phantom) -> None:
+    workspace.save_slice("small", 2, _true_points(phantom, 2))
+
+    state = workspace.import_cortexlocal("small", _project(phantom, 5))
+
+    assert list(state.contour_set.slices) == [5]
+    assert state.contour_set.slices[5].status == "drawn"
+    assert len(state.contour_set.slices[5].contours) == 4
+
+
+def test_proposals_go_back_into_the_project_that_was_opened(
+    workspace: Workspace, phantom: Phantom
+) -> None:
+    workspace.import_cortexlocal("small", _project(phantom, 5))
+    workspace.update_settings("small", [], (4, 6), "interpolate")
+    workspace.propose("small")
+    again = Workspace(workspace.sources, drawings_folder=workspace.drawings_folder)
+
+    project = again.cortexlocal_project("small")
+
+    assert sorted(project["contours"]) == ["4", "5", "6"]
+    assert project["margin_vox"] == 0
+    assert project["project_name"] == "small"
+
+
+def test_a_project_cannot_be_downloaded_before_one_was_opened(workspace: Workspace) -> None:
+    with pytest.raises(ValueError, match="Open the CortexLocal project of this scan first"):
+        workspace.cortexlocal_project("small")
+
+
+def test_a_project_of_another_kind_leaves_the_scan_as_it_was(
+    workspace: Workspace, phantom: Phantom
+) -> None:
+    workspace.save_slice("small", 2, _true_points(phantom, 2))
+
+    with pytest.raises(ValueError, match="not a CortexLocal project"):
+        workspace.import_cortexlocal("small", {"format": "other"})
+
+    assert list(workspace.state("small").contour_set.slices) == [2]

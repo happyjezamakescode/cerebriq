@@ -95,6 +95,19 @@ label.check { margin-top: 8px; display: flex; }
 .contour-buttons button.outer { border-left-color: var(--outer); }
 .contour-buttons button.inner { border-left-color: var(--inner); }
 .contour-buttons button.active { outline: 2px solid var(--accent); outline-offset: 1px; font-weight: 600; }
+.contour-buttons button.problem { border-color: var(--danger); }
+.contour-buttons button.problem small { color: var(--danger); }
+.sketch { display: block; width: 100%; max-width: 300px; margin: 8px auto 0; }
+.sketch path { fill: none; stroke-width: 2; opacity: 0.35; }
+.sketch path.outer { stroke: var(--outer); }
+.sketch path.inner { stroke: var(--inner); }
+.sketch path.active { opacity: 1; stroke-width: 4; }
+.sketch .midline { stroke: var(--muted); stroke-dasharray: 3 3; }
+.sketch .start { fill: #fff; stroke: #000; }
+.sketch .label { fill: var(--muted); font-size: 8px; text-anchor: middle; }
+.guide { margin-top: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
+.guide .problem { color: var(--danger); font-weight: 600; }
+.guide .problem[hidden] { display: none; }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 10px 0; }
 .chip {
   min-width: 30px;
