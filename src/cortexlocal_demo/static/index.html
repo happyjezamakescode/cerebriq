@@ -99,8 +99,8 @@
       <section>
         <h2>2. Propose the other slices</h2>
         <div class="row">
-          <label>Fill from slice <input id="range-first" type="number" min="0"></label>
-          <label>to <input id="range-last" type="number" min="0"></label>
+          <label>Fill from slice <input id="range-first" type="number" min="1"></label>
+          <label>to <input id="range-last" type="number" min="1"></label>
         </div>
         <label class="check"><input id="lesion" type="checkbox"> This slice contains the lesion</label>
         <label>Method
@@ -135,7 +135,7 @@
           <button id="download-project">Download as CortexLocal project</button>
           <input id="project-file" type="file" accept=".json,application/json" hidden>
         </div>
-        <p class="muted">Open the project.json of this scan to bring in the slices drawn in CortexLocal. The download puts every drawn and proposed slice back into that project.</p>
+        <p class="muted">The download holds every drawn and proposed slice as a project that CortexLocal opens for the measurements. If you began in CortexLocal, open its project.json here first: its slices become drawn slices and the download keeps its other content.</p>
         <p class="muted">Lines: thick is drawn, medium is verified, thin is proposed, dashed is proposed and should be checked. Orange is the outer boundary, blue the inner one. Left and right are sides of the picture.</p>
       </section>
     </aside>

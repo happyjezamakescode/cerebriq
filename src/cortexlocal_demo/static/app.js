@@ -44,6 +44,10 @@ const TURN_HANDLE_DISTANCE = 90;
 const MAX_LINE_ANGLE = 45;
 
 const el = (id) => document.getElementById(id);
+
+// Slices are shown counted from 1, as CortexLocal counts them. Inside the page
+// and on the server they are indices from 0.
+const shownNumber = (k) => k + 1;
 const canvas = el("canvas");
 const context = canvas.getContext("2d");
 
@@ -342,8 +346,8 @@ function drawPicture(k) {
     context.globalAlpha = 1;
   }
   const notice = image.failed
-    ? `The picture of slice ${k} did not arrive. Click here to try again.`
-    : `Loading the picture of slice ${k}…`;
+    ? `The picture of slice ${shownNumber(k)} did not arrive. Click here to try again.`
+    : `Loading the picture of slice ${shownNumber(k)}…`;
   context.font = "600 16px system-ui, sans-serif";
   context.textAlign = "center";
   context.fillStyle = image.failed ? "#ff8a80" : "#ffffff";
@@ -544,7 +548,7 @@ function refreshChips() {
     const chip = document.createElement("button");
     const record = serverSlice(k);
     chip.className = "chip";
-    chip.textContent = k;
+    chip.textContent = shownNumber(k);
     if (record) {
       chip.classList.add(record.status);
     }
@@ -567,7 +571,7 @@ function refreshChips() {
 }
 
 function chipTitle(k, record) {
-  const parts = [`Slice ${k}`];
+  const parts = [`Slice ${shownNumber(k)}`];
   parts.push(record ? record.status.replace("_", " ") : "nothing yet");
   if (view.settings.lesion.has(k)) {
     parts.push("lesion");
@@ -619,7 +623,7 @@ function refreshProgress() {
     }
   }
   el("progress").textContent =
-    `${seen} of the ${last - first + 1} slices from ${first} to ${last} are drawn or verified.`;
+    `${seen} of the ${last - first + 1} slices from ${shownNumber(first)} to ${shownNumber(last)} are drawn or verified.`;
 }
 
 function refreshGuide() {
@@ -667,11 +671,11 @@ function refreshControls() {
   const drawnSlices = Object.values(view.server.slices).filter((r) => r.status === "drawn");
 
   el("slice").value = k;
-  el("slice-label").textContent = `Slice ${k} of 0 to ${view.server.shape[2] - 1}`;
+  el("slice-label").textContent = `Slice ${shownNumber(k)} of ${view.server.shape[2]}`;
   el("zoom-label").textContent = `${view.zoom}×`;
-  el("range-first").value = view.settings.range[0];
-  el("range-last").value = view.settings.range[1];
-  el("range-first").max = el("range-last").max = view.server.shape[2] - 1;
+  el("range-first").value = shownNumber(view.settings.range[0]);
+  el("range-last").value = shownNumber(view.settings.range[1]);
+  el("range-first").max = el("range-last").max = view.server.shape[2];
   el("lesion").checked = view.settings.lesion.has(k);
   el("method").value = view.settings.method;
 
@@ -900,7 +904,8 @@ async function toggleVerified() {
         method: isVerified ? "DELETE" : "POST",
       })
     );
-    say(isVerified ? `Slice ${k} is a proposal again.` : `Slice ${k} marked as verified.`);
+    say(isVerified ? `Slice ${shownNumber(k)} is a proposal again.`
+        : `Slice ${shownNumber(k)} marked as verified.`);
   });
 }
 
@@ -921,7 +926,7 @@ function copyFromNearestDrawn() {
     view.draftCurves[view.slice][name] = contour.curve;
   }
   refreshProblems(view.slice);
-  say(`Copied from slice ${drawn[0]}. Adjust the points, then save.`);
+  say(`Copied from slice ${shownNumber(drawn[0])}. Adjust the points, then save.`);
   draw();
 }
 
@@ -942,8 +947,8 @@ async function saveSlice(k) {
   dropDraft(k);
   say(
     wasProposal
-      ? `Slice ${k} saved. The slices beside it were proposed again.`
-      : `Slice ${k} saved.`
+      ? `Slice ${shownNumber(k)} saved. The slices beside it were proposed again.`
+      : `Slice ${shownNumber(k)} saved.`
   );
 }
 
@@ -993,18 +998,20 @@ async function importProject(file) {
     } catch {
       throw new Error("That file is not a project file. Pick the project.json from CortexLocal.");
     }
-    takeServerState(
-      await api(`/api/scans/${view.scanId}/cortexlocal`, {
-        method: "POST",
-        body: JSON.stringify(project),
-      })
-    );
+    const reply = await api(`/api/scans/${view.scanId}/cortexlocal`, {
+      method: "POST",
+      body: JSON.stringify(project),
+    });
+    takeServerState(reply);
     view.drafts = {};
     view.draftCurves = {};
     view.draftProblems = {};
     view.touched = null;
     const drawn = Object.keys(view.server.slices).map(Number);
-    say(`Project read: ${drawn.length} drawn slices. Propose the other slices when ready.`);
+    say(
+      `Project read: ${drawn.length} drawn slices. Propose the other slices when ready.` +
+        (reply.notice ? ` ${reply.notice}` : "")
+    );
     if (drawn.length) {
       view.slice = drawn[0];
     }
@@ -1030,7 +1037,8 @@ async function downloadProject() {
 
 function setRange() {
   const last = view.server.shape[2] - 1;
-  const clamp = (value) => Math.min(Math.max(Number(value) || 0, 0), last);
+  // The boxes hold numbers counted from 1.
+  const clamp = (value) => Math.min(Math.max((Number(value) || 1) - 1, 0), last);
   const first = clamp(el("range-first").value);
   view.settings.range = [first, Math.max(first, clamp(el("range-last").value))];
   draw();
@@ -1095,7 +1103,7 @@ function wire() {
         await api(`/api/scans/${view.scanId}/slices/${view.slice}`, { method: "DELETE" })
       );
       dropDraft(view.slice);
-      say(`Slice ${view.slice} removed.`);
+      say(`Slice ${shownNumber(view.slice)} removed.`);
     });
   });
   el("range-first").addEventListener("change", setRange);

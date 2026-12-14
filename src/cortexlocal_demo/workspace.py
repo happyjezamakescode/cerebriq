@@ -1,5 +1,6 @@
 """The scans a person can open and the contours drawn on each of them."""
 
+import hashlib
 import json
 import re
 import tempfile
@@ -31,6 +32,7 @@ from cortexlocal_tracking.contours import (
 from cortexlocal_tracking.cortexlocal_project import (
     check_project,
     contour_set_from_project,
+    new_project,
     with_contours,
 )
 from cortexlocal_tracking.io import Volume, load_volume, read_contour_set, write_contour_set
@@ -44,7 +46,7 @@ from cortexlocal_tracking.propagate import (
     propagate,
 )
 
-NOT_A_SCAN = {".json", ".md", ".txt", ".tsv", ".csv"}
+NOT_A_SCAN = {".json", ".md", ".txt", ".tsv", ".csv", ".png", ".svg", ".npz", ".tmp"}
 PHANTOM_THIN_SLICES = (14, 20)
 
 # A person corrects a proposal by dragging its control points, so the page asks
@@ -73,11 +75,13 @@ class ScanSource:
         scan_id: Short name used in addresses and file names.
         name: Name shown to the person.
         load: Loads the volume. It is called once, on first use.
+        path: The file of the scan, when it has one.
     """
 
     scan_id: str
     name: str
     load: Callable[[], Volume]
+    path: Path | None = None
 
 
 @dataclass
@@ -131,7 +135,7 @@ def find_scan_sources(folders: list[Path]) -> list[ScanSource]:
             if key in seen:
                 continue
             seen.add(key)
-            sources.append(ScanSource(scan_id_for(path.name), path.name, _loader(path)))
+            sources.append(ScanSource(scan_id_for(path.name), path.name, _loader(path), path))
     return sources
 
 
@@ -143,6 +147,19 @@ def phantom_source() -> ScanSource:
     """
     spec = PhantomSpec(thin_slices=PHANTOM_THIN_SLICES)
     return ScanSource("phantom", "phantom (synthetic)", lambda: make_phantom(spec).volume)
+
+
+def _project_name(file_name: str) -> str:
+    """Name a new project after its scan file, without the NIfTI endings."""
+    return re.sub(r"(\.nii)?(\.gz)?$", "", file_name) or file_name
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _loader(path: Path) -> Callable[[], Volume]:
@@ -504,6 +521,31 @@ class Workspace:
                 path.write_text(json.dumps(project, indent=2) + "\n", encoding="utf-8")
             return state
 
+    def project_file_notice(self, scan_id: str, project: dict) -> str | None:
+        """Say so when a CortexLocal project was saved on another scan file.
+
+        CortexLocal ties a project to the exact bytes of its scan file and
+        refuses to open it on any other. The contours may still fit, for
+        instance when the same image was compressed again, so this is a notice
+        and not a refusal.
+
+        Args:
+            scan_id: The short name of the scan.
+            project: The content of the project file.
+
+        Returns:
+            A sentence for the person, or `None` when the files match or cannot be compared.
+        """
+        path = self.source(scan_id).path
+        expected = project.get("source_sha256")
+        if path is None or not expected or _sha256(path) == expected:
+            return None
+        return (
+            "Note: this scan file is not the exact file the project was saved on. Check that "
+            "the contours sit on the cortex. CortexLocal will only open the result together "
+            "with the original scan file."
+        )
+
     def cortexlocal_project(self, scan_id: str) -> dict:
         """Give the CortexLocal project of a scan with the contours as they stand now.
 
@@ -511,24 +553,37 @@ class Workspace:
             scan_id: The short name of the scan.
 
         Returns:
-            The project that was opened on this scan, holding every drawn and proposed slice.
+            A project holding every drawn and proposed slice. It is the project
+            that was opened on this scan, or a new one when the scan was drawn
+            on the page only.
 
         Raises:
-            ValueError: If no project was opened on this scan.
+            ValueError: If nothing is drawn, or the scan has no file that
+                CortexLocal could open.
         """
         with self._lock:
             state = self.state(scan_id)
-            if scan_id not in self._projects:
-                path = self._side_file(scan_id, "cortexlocal")
-                if path is None or not path.is_file():
-                    raise ValueError(
-                        "Open the CortexLocal project of this scan first. The download puts "
-                        "the contours back into that project, so that its other content is kept."
-                    )
-                project = json.loads(path.read_text(encoding="utf-8"))
-                check_project(project)
-                self._projects[scan_id] = project
-            return with_contours(self._projects[scan_id], state.contour_set)
+            if not state.contour_set.slices:
+                raise ValueError("Nothing is drawn on this scan yet. Draw a slice first.")
+            return with_contours(self._project_of(scan_id), state.contour_set)
+
+    def _project_of(self, scan_id: str) -> dict:
+        """Give the project opened on a scan, or a new one for its scan file."""
+        if scan_id in self._projects:
+            return self._projects[scan_id]
+        saved = self._side_file(scan_id, "cortexlocal")
+        if saved is not None and saved.is_file():
+            project = json.loads(saved.read_text(encoding="utf-8"))
+            check_project(project)
+            self._projects[scan_id] = project
+            return project
+        source = self.source(scan_id)
+        if source.path is None:
+            raise ValueError(
+                f'"{source.name}" is not a scan file, so CortexLocal could not open it. '
+                "A CortexLocal project can be made for scans from the scans folder only."
+            )
+        return new_project(_project_name(source.name), str(source.path), _sha256(source.path))
 
     def _propose(self, scan_id: str, state: ScanState) -> None:
         drawn = _drawn_only(state.contour_set)

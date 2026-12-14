@@ -22,6 +22,8 @@ dev = ["ruff", "pytest", "httpx"]
 # Only the demo notebook and the trial page in cortexlocal_demo use these. The
 # cortexlocal_tracking package never imports them.
 demo = ["ipywidgets", "jupyterlab", "fastapi", "uvicorn"]
+# Enough to start the page with `python -m cortexlocal_demo`, without the notebook.
+page = ["fastapi", "uvicorn"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

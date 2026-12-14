@@ -7,6 +7,7 @@ import pytest
 from cortexlocal_tracking.contours import Contour, ContourSet, SliceRecord
 from cortexlocal_tracking.cortexlocal_project import (
     contour_set_from_project,
+    new_project,
     read_project,
     with_contours,
     write_project,
@@ -234,3 +235,15 @@ def test_a_project_file_is_read_and_written(tmp_path: Path) -> None:
 def test_a_missing_project_file_is_reported(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError, match="Check the path"):
         read_project(tmp_path / "project.json")
+
+
+def test_a_new_project_is_understood_and_takes_contours() -> None:
+    project = new_project("236_Day7", "C:/scans/236_Day7.nii.gz", "abc")
+
+    written = with_contours(project, _read())
+
+    assert project["contours"] == {}
+    assert project["view"] == PROJECT["view"]
+    assert project["source_sha256"] == "abc"
+    assert written["project_name"] == "236_Day7_slice_tracking"
+    assert list(written["contours"]) == ["12"]

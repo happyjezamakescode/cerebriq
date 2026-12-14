@@ -303,7 +303,7 @@ def test_downloading_a_project_before_opening_one_says_what_to_do(client: TestCl
     reply = client.get("/api/scans/small/cortexlocal")
 
     assert reply.status_code == 400
-    assert "Open the CortexLocal project" in reply.json()["detail"]
+    assert "Nothing is drawn on this scan yet" in reply.json()["detail"]
 
 
 def test_a_proposal_is_marked_as_verified_and_back(client: TestClient, phantom: Phantom) -> None:

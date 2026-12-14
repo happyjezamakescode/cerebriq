@@ -32,6 +32,15 @@ FIRST_SLICE_NUMBER = 1
 # original is kept beside it, as the developer of CortexLocal asks.
 TRACKED_NAME_SUFFIX = "_slice_tracking"
 
+# The identifier CortexLocal writes for its current way of building profiles.
+GEOMETRY_METHOD = "parametric_normal_v5"
+
+# What CortexLocal itself chooses for a newly opened image: thickness measured
+# from the inner border on both sides, and no margin at the ends. They are
+# measurement choices of the lab and can be changed in CortexLocal before exporting.
+NEW_PROJECT_THICKNESS_REFERENCE = {"L": "inner", "R": "inner"}
+NEW_PROJECT_MARGIN_VOX = 0
+
 _DEFAULT_VIEW = {"axis": 2, "swap": False, "flipx": False, "flipy": False}
 _OTHER_LETTER = {"L": "R", "R": "L"}
 _SIDE_OF_LOW_X = {True: "image_left", False: "image_right"}
@@ -93,6 +102,40 @@ def check_project(project: dict) -> None:
         )
     if not isinstance(project.get("contours"), dict):
         raise ValueError('The project file has no "contours". Save it from CortexLocal again.')
+
+
+def new_project(project_name: str, source_file: str, source_sha256: str) -> dict:
+    """Start a CortexLocal project for a scan that was drawn outside CortexLocal.
+
+    The project holds no contours yet: `with_contours` puts them in. Its
+    measurement settings are those CortexLocal gives a newly opened image.
+
+    Args:
+        project_name: The name of the project.
+        source_file: The scan file the contours belong to.
+        source_sha256: The SHA-256 of the bytes of that file. CortexLocal opens
+            the project only together with a file of this fingerprint.
+
+    Returns:
+        The content of a project file in the default view.
+    """
+    return {
+        "format": PROJECT_FORMAT,
+        "geometry_method": GEOMETRY_METHOD,
+        "curve_order": PATH_ORDER,
+        "project_name": project_name,
+        "source_file": source_file,
+        "source_sha256": source_sha256,
+        "view": dict(_DEFAULT_VIEW),
+        "contours": {},
+        "current_slice": FIRST_SLICE_NUMBER,
+        "margin_vox": NEW_PROJECT_MARGIN_VOX,
+        "thickness_reference": dict(NEW_PROJECT_THICKNESS_REFERENCE),
+        "references": [],
+        "reference_types": [],
+        "manual_profiles": {},
+        "normalization": {},
+    }
 
 
 def contour_set_from_project(

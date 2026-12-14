@@ -375,7 +375,8 @@ def create_app(workspace: Workspace, password: str | None = None) -> FastAPI:
 
     @app.post("/api/scans/{scan_id}/cortexlocal")
     def import_cortexlocal(scan_id: str, project: dict = Body(...)) -> dict:  # noqa: B008
-        return state_payload(workspace.import_cortexlocal(scan_id, project))
+        payload = state_payload(workspace.import_cortexlocal(scan_id, project))
+        return {**payload, "notice": workspace.project_file_notice(scan_id, project)}
 
     @app.get("/api/scans/{scan_id}/cortexlocal")
     def cortexlocal_project(scan_id: str) -> dict:

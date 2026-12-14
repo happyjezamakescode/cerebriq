@@ -2,7 +2,7 @@
 
 The user draws the cortical contours on a few key slices of a mouse brain MRI. This module proposes the contours on the slices in between and marks the ones a person should check.
 
-`BRIEF.md` holds the design and the build order. `METHOD.md` describes the method and its sources, for use in a report. `CLAUDE.md` holds the working rules.
+`BRIEF.md` holds the design and the build order. `METHOD.md` describes the method and its sources, for use in a report. `GUIDE.md` is the guide for the lab: how to install and start the page without Docker, and how to use it together with CortexLocal. `CLAUDE.md` holds the working rules.
 
 ## State
 

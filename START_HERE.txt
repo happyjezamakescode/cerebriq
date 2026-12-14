@@ -1,0 +1,12 @@
+Slice tracking for CortexLocal
+
+1. Extract the ZIP.
+2. Run Install.cmd once. It needs Python 3.10 or later and an Internet connection.
+3. Copy your NIfTI scans into the "scans" folder.
+4. Run Start.cmd. The page opens in your browser.
+5. Draw one or two slices, propose the others, check them, and download the
+   result as a CortexLocal project.
+6. In CortexLocal: Open NIfTI (the same scan file), then Open project (the
+   downloaded file), then Export maps and mask.
+
+See GUIDE.md for the whole workflow with CortexLocal.

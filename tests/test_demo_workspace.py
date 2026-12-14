@@ -1,3 +1,4 @@
+import hashlib
 from pathlib import Path
 
 import nibabel as nib
@@ -369,8 +370,36 @@ def test_proposals_go_back_into_the_project_that_was_opened(
     assert project["project_name"] == "small_slice_tracking"
 
 
-def test_a_project_cannot_be_downloaded_before_one_was_opened(workspace: Workspace) -> None:
-    with pytest.raises(ValueError, match="Open the CortexLocal project of this scan first"):
+def test_a_scan_drawn_on_the_page_gets_a_new_project_for_its_file(
+    phantom: Phantom, tmp_path: Path
+) -> None:
+    scan = tmp_path / "236_Day7.nii.gz"
+    scan.write_bytes(b"the bytes of a scan file")
+    source = ScanSource("small", scan.name, lambda: phantom.volume, scan)
+    workspace = Workspace([source])
+    workspace.save_slice("small", 5, _true_points(phantom, 5))
+
+    project = workspace.cortexlocal_project("small")
+
+    assert project["format"] == "CortexLocal-1"
+    assert project["curve_order"] == "path_v1"
+    assert project["project_name"] == "236_Day7_slice_tracking"
+    assert project["source_sha256"] == hashlib.sha256(scan.read_bytes()).hexdigest()
+    assert project["source_file"] == str(scan)
+    assert list(project["contours"]) == ["6"]
+    assert sorted(project["contours"]["6"]) == ["L", "R"]
+    assert project["manual_profiles"] == {}
+
+
+def test_a_project_needs_something_drawn_and_a_scan_file(
+    workspace: Workspace, phantom: Phantom
+) -> None:
+    with pytest.raises(ValueError, match="Nothing is drawn on this scan yet"):
+        workspace.cortexlocal_project("small")
+
+    workspace.save_slice("small", 5, _true_points(phantom, 5))
+
+    with pytest.raises(ValueError, match="is not a scan file"):
         workspace.cortexlocal_project("small")
 
 
@@ -458,3 +487,18 @@ def test_a_correction_takes_the_mark_from_the_slices_beside_it_only(
 
     assert slices[3].status != "verified"
     assert slices[8].status == "verified"
+
+
+def test_a_project_saved_on_another_scan_file_gives_a_notice(
+    phantom: Phantom, tmp_path: Path
+) -> None:
+    scan = tmp_path / "236_Day7"
+    scan.write_bytes(b"the bytes of a scan file")
+    matching = hashlib.sha256(scan.read_bytes()).hexdigest()
+    with_file = Workspace([ScanSource("small", "236_Day7", lambda: phantom.volume, scan)])
+    without_file = Workspace([ScanSource("small", "phantom", lambda: phantom.volume)])
+
+    assert with_file.project_file_notice("small", {"source_sha256": matching}) is None
+    assert "not the exact file" in with_file.project_file_notice("small", {"source_sha256": "0"})
+    assert with_file.project_file_notice("small", {}) is None
+    assert without_file.project_file_notice("small", {"source_sha256": "0"}) is None
