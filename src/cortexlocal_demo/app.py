@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from cortexlocal_demo.auth import SESSION_COOKIE, LoginGuard, TooManyAttemptsError
 from cortexlocal_demo.guidance import slice_problems
 from cortexlocal_demo.lines import LinePair, lines_payload
+from cortexlocal_demo.scan_names import scan_label, session_order
 from cortexlocal_demo.workspace import (
     ScanState,
     UnknownScanError,
@@ -78,6 +79,7 @@ class LinesBody(BaseModel):
 
     vertical_x: float
     horizontal_y: float
+    angle_degrees: float = 0.0
     slice_index: int | None = None
 
 
@@ -100,6 +102,34 @@ def drawing_problems(contours: dict[str, list[tuple[float, float]]]) -> dict[str
             raise ValueError(f'Unknown contour "{name}". Use a name such as "image_left/outer".')
         keyed[(side, boundary)] = np.asarray(points, dtype=float).reshape(-1, 2)
     return {f"{side}/{boundary}": text for (side, boundary), text in slice_problems(keyed).items()}
+
+
+def scan_list(workspace: Workspace) -> list[dict]:
+    """List the scans on offer, with the sessions of one animal together and in time.
+
+    Args:
+        workspace: The scans on offer.
+
+    Returns:
+        One entry for each scan with its id, file name, and the animal and
+        session read from the name. Scans whose name tells neither come last.
+    """
+    labelled = [(scan_label(s.name), s) for s in workspace.sources]
+    known = sorted(
+        (pair for pair in labelled if pair[0]),
+        key=lambda pair: (pair[0].animal, session_order(pair[0])),
+    )
+    unknown = [pair for pair in labelled if not pair[0]]
+    return [
+        {
+            "id": source.scan_id,
+            "name": source.name,
+            "animal": label.animal if label else None,
+            "session": f"{label.session_word} {label.session}" if label else None,
+            "label": label.text if label else None,
+        }
+        for label, source in [*known, *unknown]
+    ]
 
 
 def slice_png(volume: Volume, slice_index: int) -> bytes:
@@ -275,7 +305,7 @@ def create_app(workspace: Workspace, password: str | None = None) -> FastAPI:
 
     @app.get("/api/scans")
     def list_scans() -> list[dict]:
-        return [{"id": s.scan_id, "name": s.name} for s in workspace.sources]
+        return scan_list(workspace)
 
     @app.get("/api/scans/{scan_id}")
     def read_state(scan_id: str) -> dict:
@@ -296,6 +326,14 @@ def create_app(workspace: Workspace, password: str | None = None) -> FastAPI:
     @app.delete("/api/scans/{scan_id}/slices/{slice_index}")
     def remove_slice(scan_id: str, slice_index: int) -> dict:
         return state_payload(workspace.remove_slice(scan_id, slice_index))
+
+    @app.post("/api/scans/{scan_id}/slices/{slice_index}/verified")
+    def verify_slice(scan_id: str, slice_index: int) -> dict:
+        return state_payload(workspace.verify_slice(scan_id, slice_index))
+
+    @app.delete("/api/scans/{scan_id}/slices/{slice_index}/verified")
+    def unverify_slice(scan_id: str, slice_index: int) -> dict:
+        return state_payload(workspace.unverify_slice(scan_id, slice_index))
 
     @app.put("/api/scans/{scan_id}/settings")
     def update_settings(scan_id: str, body: SettingsBody) -> dict:
@@ -328,7 +366,7 @@ def create_app(workspace: Workspace, password: str | None = None) -> FastAPI:
 
     @app.put("/api/scans/{scan_id}/lines")
     def move_lines(scan_id: str, body: LinesBody) -> dict:
-        pair = LinePair(body.vertical_x, body.horizontal_y)
+        pair = LinePair(body.vertical_x, body.horizontal_y, body.angle_degrees)
         return lines_payload(workspace.move_lines(scan_id, pair, body.slice_index))
 
     @app.delete("/api/scans/{scan_id}/lines/{slice_index}")

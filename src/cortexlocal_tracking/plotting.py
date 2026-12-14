@@ -20,6 +20,7 @@ STATUS_LINES = {
     "drawn": {"linestyle": "-", "linewidth": 2.0},
     "proposed": {"linestyle": "-", "linewidth": 1.0},
     "to_check": {"linestyle": "--", "linewidth": 1.5},
+    "verified": {"linestyle": "-", "linewidth": 1.5},
 }
 REFERENCE_LINE = {"linestyle": ":", "linewidth": 1.0, "color": "#ffffff"}
 

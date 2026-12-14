@@ -20,7 +20,14 @@ from cortexlocal_demo.lines import (
     read_lines,
     write_lines,
 )
-from cortexlocal_tracking.contours import BOUNDARIES, SIDES, Contour, ContourSet, SliceRecord
+from cortexlocal_tracking.contours import (
+    BOUNDARIES,
+    SIDES,
+    VERIFIED,
+    Contour,
+    ContourSet,
+    SliceRecord,
+)
 from cortexlocal_tracking.cortexlocal_project import (
     check_project,
     contour_set_from_project,
@@ -248,6 +255,56 @@ class Workspace:
                 state.contour_set = _with_slices(old, drawn)
                 if had_proposals:
                     self._propose(scan_id, state)
+            self._write(scan_id, state)
+            return state
+
+    def verify_slice(self, scan_id: str, slice_index: int) -> ScanState:
+        """Record that a person looked at a proposal and accepted it as it is.
+
+        A verified slice is still a proposal: it is proposed again, and loses
+        the mark, when a slice beside it is corrected or the scan is proposed again.
+
+        Args:
+            scan_id: The short name of the scan.
+            slice_index: The slice.
+
+        Returns:
+            The new state.
+
+        Raises:
+            ValueError: If the slice holds no proposal.
+        """
+        with self._lock:
+            state = self.state(scan_id)
+            record = state.contour_set.slices.get(slice_index)
+            if record is None or record.status == "drawn":
+                raise ValueError(
+                    f"Slice {slice_index} holds no proposal to verify. "
+                    "Only a proposed slice can be marked as looking right."
+                )
+            record.status = VERIFIED
+            self._write(scan_id, state)
+            return state
+
+    def unverify_slice(self, scan_id: str, slice_index: int) -> ScanState:
+        """Take back the verification of a slice.
+
+        Args:
+            scan_id: The short name of the scan.
+            slice_index: The slice.
+
+        Returns:
+            The new state, in which the slice is a proposal again.
+
+        Raises:
+            ValueError: If the slice is not verified.
+        """
+        with self._lock:
+            state = self.state(scan_id)
+            record = state.contour_set.slices.get(slice_index)
+            if record is None or record.status != VERIFIED:
+                raise ValueError(f"Slice {slice_index} is not marked as verified.")
+            record.status = "to_check" if record.check_reasons else "proposed"
             self._write(scan_id, state)
             return state
 

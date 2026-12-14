@@ -18,6 +18,7 @@ const STATUS_TEXT = {
   drawn: "Drawn by a person.",
   proposed: "Proposed by the module. No rule asks for a check.",
   to_check: "Proposed by the module. Please check it.",
+  verified: "Proposed by the module. A person looked at it and accepted it.",
 };
 const REASON_TEXT = {
   outside_key_range: "It lies beyond the first or last drawn slice.",
@@ -38,6 +39,9 @@ const CHECK_DELAY_MS = 250;
 const LINE_COLOR = "#e0e0e0";
 const HANDLE_SIZE = 9;
 const HANDLE_GRAB_RADIUS = 14;
+// The handle that turns the lines sits this far above their crossing, in canvas pixels.
+const TURN_HANDLE_DISTANCE = 90;
+const MAX_LINE_ANGLE = 45;
 
 const el = (id) => document.getElementById(id);
 const canvas = el("canvas");
@@ -66,6 +70,8 @@ const view = {
   // The midline and the lower margin: one pair for the scan, and slices that have their own.
   lines: null,
   showLines: true,
+  // The scans on offer, with the animal and the session read from each name.
+  scans: [],
   draggingLine: null,
   busy: false,
 };
@@ -125,6 +131,8 @@ function takeServerState(state) {
 async function openScan(scanId) {
   await withBusy("Loading the scan…", async () => {
     view.scanId = scanId;
+    const scan = view.scans.find((s) => s.id === scanId);
+    el("scan-title").textContent = scan.label || scan.name;
     view.drafts = {};
     view.draftCurves = {};
     view.draftProblems = {};
@@ -350,6 +358,9 @@ function lineStyle(status, isDraft) {
   if (status === "to_check") {
     return { width: 2, dash: [7, 5] };
   }
+  if (status === "verified") {
+    return { width: 2, dash: [] };
+  }
   return { width: 1.25, dash: [] };
 }
 
@@ -416,11 +427,25 @@ function shownLines(k) {
   return ownLines(k) || view.lines.scan;
 }
 
-// Where the two handles sit on the canvas: at the top of the midline and at the left of the margin.
-function lineHandles() {
+// The crossing of the lines on the canvas, and the directions of the two lines there.
+function lineGeometry() {
   const lines = shownLines(view.slice);
-  const [x, y] = toCanvas([lines.vertical_x, lines.horizontal_y]);
-  return { vertical: [x, HANDLE_SIZE], horizontal: [HANDLE_SIZE, y] };
+  const angle = ((lines.angle_degrees || 0) * Math.PI) / 180;
+  return {
+    crossing: toCanvas([lines.vertical_x, lines.horizontal_y]),
+    up: [Math.sin(angle), -Math.cos(angle)],
+    across: [Math.cos(angle), Math.sin(angle)],
+  };
+}
+
+// Where the two handles sit on the canvas: a square on the crossing moves the
+// lines, and a round one up the midline turns them.
+function lineHandles() {
+  const { crossing, up } = lineGeometry();
+  return {
+    move: crossing,
+    turn: [crossing[0] + TURN_HANDLE_DISTANCE * up[0], crossing[1] + TURN_HANDLE_DISTANCE * up[1]],
+  };
 }
 
 function drawLines() {
@@ -428,24 +453,28 @@ function drawLines() {
     return;
   }
   const handles = lineHandles();
-  const [x] = handles.vertical;
-  const y = handles.horizontal[1];
+  const { crossing, up, across } = lineGeometry();
+  // Longer than any line across the canvas, which cuts off what lies outside it.
+  const reach = canvas.width + canvas.height;
   context.strokeStyle = LINE_COLOR;
   context.lineWidth = 1;
   context.setLineDash(ownLines(view.slice) ? [2, 3] : [8, 5]);
   context.beginPath();
-  context.moveTo(x, 0);
-  context.lineTo(x, canvas.height);
-  context.moveTo(0, y);
-  context.lineTo(canvas.width, y);
+  for (const [dx, dy] of [up, across]) {
+    context.moveTo(crossing[0] - reach * dx, crossing[1] - reach * dy);
+    context.lineTo(crossing[0] + reach * dx, crossing[1] + reach * dy);
+  }
   context.stroke();
   context.setLineDash([]);
   context.fillStyle = LINE_COLOR;
-  for (const [hx, hy] of Object.values(handles)) {
-    context.fillRect(hx - HANDLE_SIZE / 2, hy - HANDLE_SIZE / 2, HANDLE_SIZE, HANDLE_SIZE);
-    context.strokeStyle = "#000000";
-    context.strokeRect(hx - HANDLE_SIZE / 2, hy - HANDLE_SIZE / 2, HANDLE_SIZE, HANDLE_SIZE);
-  }
+  context.strokeStyle = "#000000";
+  const [mx, my] = handles.move;
+  context.fillRect(mx - HANDLE_SIZE / 2, my - HANDLE_SIZE / 2, HANDLE_SIZE, HANDLE_SIZE);
+  context.strokeRect(mx - HANDLE_SIZE / 2, my - HANDLE_SIZE / 2, HANDLE_SIZE, HANDLE_SIZE);
+  context.beginPath();
+  context.arc(handles.turn[0], handles.turn[1], HANDLE_SIZE / 2 + 1, 0, 2 * Math.PI);
+  context.fill();
+  context.stroke();
 }
 
 function handleUnder(x, y) {
@@ -469,10 +498,14 @@ function moveLine(kind, x, y) {
   const [vx, vy] = toVoxel(x, y);
   const [nx, ny] = view.server.shape;
   const lines = { ...shownLines(view.slice) };
-  if (kind === "vertical") {
+  if (kind === "move") {
     lines.vertical_x = Math.min(Math.max(vx, 0), nx - 1);
-  } else {
     lines.horizontal_y = Math.min(Math.max(vy, 0), ny - 1);
+  } else {
+    const [cx, cy] = lineGeometry().crossing;
+    const angle = (Math.atan2(x - cx, cy - y) * 180) / Math.PI;
+    lines.angle_degrees =
+      Math.round(Math.min(Math.max(angle, -MAX_LINE_ANGLE), MAX_LINE_ANGLE) * 10) / 10;
   }
   if (movesThisSliceOnly()) {
     view.lines.slices[String(view.slice)] = lines;
@@ -560,6 +593,9 @@ function refreshStatus() {
     return;
   }
   el("status").textContent = STATUS_TEXT[record.status];
+  if (record.status === "verified") {
+    return;
+  }
   for (const [name, problem] of Object.entries(record.problems || {})) {
     const item = document.createElement("li");
     item.textContent = `${CONTOURS.find((c) => c.name === name).label}: ${problem}`;
@@ -570,6 +606,20 @@ function refreshStatus() {
     item.textContent = REASON_TEXT[reason] || reason;
     reasons.append(item);
   }
+}
+
+// How much of the range to fill a person has drawn or looked at.
+function refreshProgress() {
+  const [first, last] = view.settings.range;
+  let seen = 0;
+  for (let k = first; k <= last; k += 1) {
+    const record = serverSlice(k);
+    if (record && (record.status === "drawn" || record.status === "verified")) {
+      seen += 1;
+    }
+  }
+  el("progress").textContent =
+    `${seen} of the ${last - first + 1} slices from ${first} to ${last} are drawn or verified.`;
 }
 
 function refreshGuide() {
@@ -599,6 +649,11 @@ function refreshLines() {
   el("lines-note").textContent = own
     ? "This slice has its own lines (dotted)."
     : "This slice uses the lines of the scan (dashed).";
+  const angle = view.lines ? shownLines(view.slice).angle_degrees || 0 : 0;
+  el("lines-angle").textContent = angle
+    ? `Turned by ${Math.abs(angle)}° ${angle > 0 ? "clockwise" : "anticlockwise"}.`
+    : "Not turned.";
+  el("straighten-lines").disabled = view.busy || !angle;
 }
 
 function refreshControls() {
@@ -642,6 +697,10 @@ function refreshControls() {
   el("clear-contour").disabled = view.busy || !activePoints.length;
   el("copy-nearest").disabled = view.busy || !drawnSlices.length;
   el("remove-slice").disabled = view.busy || !record || record.status !== "drawn";
+  const isVerified = Boolean(record) && record.status === "verified";
+  el("verify").disabled = view.busy || hasDraft(k) || !record || record.status === "drawn";
+  el("verify").textContent = isVerified ? "Take back: not verified" : "Looks right: mark as verified";
+  el("copy-boundary").disabled = view.busy || activePoints.length < 2;
   el("propose").disabled =
     view.busy || (!drawnSlices.length && !hasPoints) || (hasDraft(k) && hasProblems);
   el("propose").textContent =
@@ -651,6 +710,7 @@ function refreshControls() {
 
   refreshChips();
   refreshStatus();
+  refreshProgress();
   refreshGuide();
   refreshLines();
 }
@@ -820,6 +880,30 @@ function clearContour() {
   draw();
 }
 
+// Where the cortex is lost the lab draws the inner and the outer line on top of each other.
+function copyToOtherBoundary() {
+  const from = CONTOURS.find((c) => c.name === view.active);
+  const to = CONTOURS.find((c) => c.side === from.side && c.boundary !== from.boundary);
+  const draft = startDraft(view.slice);
+  draft[to.name] = (draft[from.name] || []).map((p) => [...p]);
+  refreshCurve(view.slice, to.name);
+  say(`${to.label} now lies on ${from.label}. Use this only where the cortex is lost.`);
+  draw();
+}
+
+async function toggleVerified() {
+  const k = view.slice;
+  const isVerified = serverSlice(k).status === "verified";
+  await withBusy("Saving…", async () => {
+    takeServerLeavingSettings(
+      await api(`/api/scans/${view.scanId}/slices/${k}/verified`, {
+        method: isVerified ? "DELETE" : "POST",
+      })
+    );
+    say(isVerified ? `Slice ${k} is a proposal again.` : `Slice ${k} marked as verified.`);
+  });
+}
+
 function copyFromNearestDrawn() {
   const drawn = Object.entries(view.server.slices)
     .filter(([k, record]) => record.status === "drawn" && Number(k) !== view.slice)
@@ -934,10 +1018,13 @@ async function downloadProject() {
     link.href = URL.createObjectURL(
       new Blob([JSON.stringify(project, null, 2)], { type: "application/json" })
     );
-    link.download = "project.json";
+    link.download = `${project.project_name || "project"}.json`;
     link.click();
     URL.revokeObjectURL(link.href);
-    say("Project file downloaded. It holds every drawn and proposed slice.");
+    say(
+      `Project "${project.project_name}" downloaded. It holds every drawn and proposed slice. ` +
+        "Open the original scan in CortexLocal first, then this file."
+    );
   });
 }
 
@@ -986,6 +1073,8 @@ function wire() {
   el("undo").addEventListener("click", removeLastPoint);
   el("clear-contour").addEventListener("click", clearContour);
   el("copy-nearest").addEventListener("click", copyFromNearestDrawn);
+  el("copy-boundary").addEventListener("click", copyToOtherBoundary);
+  el("verify").addEventListener("click", toggleVerified);
   el("discard").addEventListener("click", () => {
     dropDraft(view.slice);
     say("Changes discarded.");
@@ -1042,6 +1131,15 @@ function wire() {
     draw();
   });
   el("follow-scan-lines").addEventListener("click", followScanLines);
+  el("straighten-lines").addEventListener("click", () => {
+    const lines = { ...shownLines(view.slice), angle_degrees: 0 };
+    if (movesThisSliceOnly()) {
+      view.lines.slices[String(view.slice)] = lines;
+    } else {
+      view.lines.scan = lines;
+    }
+    sendLines();
+  });
   el("import-project").addEventListener("click", () => el("project-file").click());
   el("project-file").addEventListener("change", (event) => {
     const [file] = event.target.files;
@@ -1078,6 +1176,21 @@ function wire() {
   });
 }
 
+// The scans of one animal sit together in the list, under the name of the animal.
+function fillScanList(scans) {
+  const groups = new Map();
+  for (const scan of scans) {
+    const title = scan.animal ? `Animal ${scan.animal}` : "Other";
+    if (!groups.has(title)) {
+      groups.set(title, document.createElement("optgroup"));
+      groups.get(title).label = title;
+      el("scan").append(groups.get(title));
+    }
+    const text = scan.session ? `${scan.session} (${scan.name})` : scan.name;
+    groups.get(title).append(new Option(text, scan.id));
+  }
+}
+
 async function start() {
   buildContourButtons();
   wire();
@@ -1085,9 +1198,8 @@ async function start() {
     const session = await api("/api/session");
     el("logout").hidden = !session.login_required;
     const scans = await api("/api/scans");
-    for (const scan of scans) {
-      el("scan").append(new Option(scan.name, scan.id));
-    }
+    view.scans = scans;
+    fillScanList(scans);
     const state = await api(`/api/scans/${scans[0].id}`);
     for (const method of state.methods) {
       el("method").append(new Option(METHOD_TEXT[method] || method, method));

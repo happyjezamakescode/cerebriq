@@ -52,4 +52,25 @@ def test_lines_are_read_back_as_written(tmp_path: Path) -> None:
     write_lines(lines, path)
 
     assert read_lines(path) == lines
-    assert lines_payload(lines)["slices"] == {"4": {"vertical_x": 63.5, "horizontal_y": 71.0}}
+    assert lines_payload(lines)["slices"] == {
+        "4": {"vertical_x": 63.5, "horizontal_y": 71.0, "angle_degrees": 0.0}
+    }
+
+
+def test_turned_lines_are_kept_and_a_turn_too_far_is_refused(tmp_path: Path) -> None:
+    lines = GuideLines(LinePair(60.0, 70.0, 12.5))
+    path = tmp_path / "lines.json"
+
+    write_lines(lines, path)
+
+    assert read_lines(path).scan.angle_degrees == 12.5
+    assert checked_pair(LinePair(60.0, 70.0, -45.0), SHAPE).angle_degrees == -45.0
+    with pytest.raises(ValueError, match="at most 45 degrees"):
+        checked_pair(LinePair(60.0, 70.0, 50.0), SHAPE)
+
+
+def test_lines_saved_before_they_could_turn_are_still_read(tmp_path: Path) -> None:
+    path = tmp_path / "lines.json"
+    path.write_text('{"scan": {"vertical_x": 60.0, "horizontal_y": 70.0}, "slices": {}}')
+
+    assert read_lines(path).scan == LinePair(60.0, 70.0, 0.0)

@@ -339,7 +339,7 @@ def _project(phantom: Phantom, slice_index: int) -> dict:
         "format": "CortexLocal-1",
         "project_name": "small",
         "view": {"axis": 2, "swap": False, "flipx": False, "flipy": False},
-        "contours": {str(slice_index): sides},
+        "contours": {str(slice_index + 1): sides},
         "margin_vox": 0,
     }
 
@@ -364,9 +364,9 @@ def test_proposals_go_back_into_the_project_that_was_opened(
 
     project = again.cortexlocal_project("small")
 
-    assert sorted(project["contours"]) == ["4", "5", "6"]
+    assert sorted(project["contours"]) == ["5", "6", "7"]
     assert project["margin_vox"] == 0
-    assert project["project_name"] == "small"
+    assert project["project_name"] == "small_slice_tracking"
 
 
 def test_a_project_cannot_be_downloaded_before_one_was_opened(workspace: Workspace) -> None:
@@ -383,3 +383,78 @@ def test_a_project_of_another_kind_leaves_the_scan_as_it_was(
         workspace.import_cortexlocal("small", {"format": "other"})
 
     assert list(workspace.state("small").contour_set.slices) == [2]
+
+
+def _lost_cortex_points(phantom: Phantom, slice_index: int) -> dict[str, list]:
+    points = _true_points(phantom, slice_index)
+    points["image_left/outer"] = points["image_left/inner"]
+    return points
+
+
+def test_a_slice_with_lost_cortex_is_saved_and_proposed_around(
+    workspace: Workspace, phantom: Phantom
+) -> None:
+    workspace.save_slice("small", 2, _true_points(phantom, 2))
+    workspace.save_slice("small", 6, _lost_cortex_points(phantom, 6))
+    workspace.save_slice("small", 10, _true_points(phantom, 10))
+
+    slices = workspace.propose("small").contour_set.slices
+
+    lost = slices[6].contours
+    np.testing.assert_array_equal(
+        lost[("image_left", "outer")].points, lost[("image_left", "inner")].points
+    )
+    assert slices[6].status == "drawn"
+    assert slices[5].status == "to_check"
+    assert slices[7].status == "to_check"
+
+
+def _proposed(workspace: Workspace, phantom: Phantom) -> None:
+    workspace.save_slice("small", 2, _true_points(phantom, 2))
+    workspace.save_slice("small", 8, _true_points(phantom, 8))
+    workspace.update_settings("small", [], (2, 8), "interpolate")
+    workspace.propose("small")
+
+
+def test_a_verified_proposal_keeps_its_contours_and_can_be_taken_back(
+    workspace: Workspace, phantom: Phantom
+) -> None:
+    _proposed(workspace, phantom)
+    before = workspace.state("small").contour_set.slices[4]
+    status, points = before.status, before.contours[("image_left", "outer")].points
+
+    workspace.verify_slice("small", 4)
+    again = Workspace(workspace.sources, drawings_folder=workspace.drawings_folder)
+
+    record = again.state("small").contour_set.slices[4]
+    assert record.status == "verified"
+    np.testing.assert_array_equal(record.contours[("image_left", "outer")].points, points)
+    assert again.unverify_slice("small", 4).contour_set.slices[4].status == status
+
+
+def test_a_drawn_or_empty_slice_cannot_be_verified(workspace: Workspace, phantom: Phantom) -> None:
+    _proposed(workspace, phantom)
+
+    with pytest.raises(ValueError, match="holds no proposal"):
+        workspace.verify_slice("small", 2)
+    with pytest.raises(ValueError, match="holds no proposal"):
+        workspace.verify_slice("small", 11)
+    with pytest.raises(ValueError, match="not marked as verified"):
+        workspace.unverify_slice("small", 4)
+
+
+def test_a_correction_takes_the_mark_from_the_slices_beside_it_only(
+    workspace: Workspace, phantom: Phantom
+) -> None:
+    workspace.save_slice("small", 2, _true_points(phantom, 2))
+    workspace.save_slice("small", 6, _true_points(phantom, 6))
+    workspace.save_slice("small", 10, _true_points(phantom, 10))
+    workspace.update_settings("small", [], (2, 10), "interpolate")
+    workspace.propose("small")
+    workspace.verify_slice("small", 3)
+    workspace.verify_slice("small", 8)
+
+    slices = workspace.save_slice("small", 4, _true_points(phantom, 4)).contour_set.slices
+
+    assert slices[3].status != "verified"
+    assert slices[8].status == "verified"

@@ -23,6 +23,7 @@
         <button id="previous" title="Previous slice (left arrow)">&#9664;</button>
         <input id="slice" type="range" min="0" max="0" value="0" aria-label="Slice">
         <button id="next" title="Next slice (right arrow)">&#9654;</button>
+        <strong id="scan-title" class="scan-title"></strong>
         <strong id="slice-label"></strong>
         <span class="spacer"></span>
         <button id="zoom-out" title="Zoom out">&minus;</button>
@@ -71,6 +72,10 @@
           <button id="copy-nearest">Copy from nearest drawn slice</button>
         </div>
         <div class="row">
+          <button id="copy-boundary">Cortex lost here: lay the other line on this one</button>
+        </div>
+        <p class="muted">Where the cortex of one half is lost, its outer and inner line lie on top of each other.</p>
+        <div class="row">
           <button id="save" class="primary">Save this slice</button>
           <button id="discard">Discard changes</button>
         </div>
@@ -82,10 +87,11 @@
       <section>
         <h2>Midline and lower margin</h2>
         <label class="check"><input id="show-lines" type="checkbox" checked> Show the two lines</label>
-        <p class="muted">Drag the square at the top to put the vertical line on the midline, and the square at the left to set the height where the contours end. The lines show on every slice.</p>
+        <p class="muted">Drag the square where the lines cross to put one line on the midline and the other at the height where the contours end. If the brain lies tilted, drag the round handle to turn the lines. They show on every slice.</p>
         <label class="check"><input id="lines-this-slice" type="checkbox"> Move them on this slice only</label>
-        <p id="lines-note" class="muted"></p>
+        <p class="muted"><span id="lines-note"></span> <span id="lines-angle"></span></p>
         <div class="row">
+          <button id="straighten-lines">Straighten the lines</button>
           <button id="follow-scan-lines">Use the lines of the scan here again</button>
         </div>
       </section>
@@ -111,6 +117,11 @@
         <h2>This slice</h2>
         <p id="status"></p>
         <ul id="reasons"></ul>
+        <div class="row">
+          <button id="verify">Looks right: mark as verified</button>
+        </div>
+        <p id="progress" class="muted"></p>
+        <p class="muted">Mark a proposal as verified when you have looked at it and it needs no change. It loses the mark if a slice beside it is corrected.</p>
       </section>
 
       <section>
@@ -125,7 +136,7 @@
           <input id="project-file" type="file" accept=".json,application/json" hidden>
         </div>
         <p class="muted">Open the project.json of this scan to bring in the slices drawn in CortexLocal. The download puts every drawn and proposed slice back into that project.</p>
-        <p class="muted">Lines: thick is drawn, thin is proposed, dashed is proposed and should be checked. Orange is the outer boundary, blue the inner one. Left and right are sides of the picture.</p>
+        <p class="muted">Lines: thick is drawn, medium is verified, thin is proposed, dashed is proposed and should be checked. Orange is the outer boundary, blue the inner one. Left and right are sides of the picture.</p>
       </section>
     </aside>
   </main>

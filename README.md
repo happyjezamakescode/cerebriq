@@ -2,7 +2,7 @@
 
 The user draws the cortical contours on a few key slices of a mouse brain MRI. This module proposes the contours on the slices in between and marks the ones a person should check.
 
-`BRIEF.md` holds the design and the build order. `CLAUDE.md` holds the working rules.
+`BRIEF.md` holds the design and the build order. `METHOD.md` describes the method and its sources, for use in a report. `CLAUDE.md` holds the working rules.
 
 ## State
 
@@ -38,7 +38,11 @@ A slice has four separate contours, each an open line from the midline outwards.
 
 Everything drawn is saved to the drawings folder after each change, as one contour file for each scan, and is read back at the next start.
 
-The page also shows a vertical line for the midline and a horizontal line for the lower margin. Drag their squares to place them. They show on every slice, and a slice can have its own.
+A proposal that needs no change can be marked as verified, and the page counts how many slices are drawn or verified. Where the cortex of one half is lost, a button lays its inner and outer line on top of each other.
+
+The page also shows a vertical line for the midline and a horizontal line for the lower margin. Drag their squares to place them. They show on every slice, and a slice can have its own. A round handle turns them for a brain that lies tilted.
+
+The animal and the day of a scan are read from its file name, such as `236_Day7`, and shown above the picture.
 
 To work on slices drawn in CortexLocal, open the `project.json` of the scan on the page. Its slices become drawn slices. The download puts every drawn and proposed slice back into that project, with its other content unchanged.
 

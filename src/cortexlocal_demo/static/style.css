@@ -121,6 +121,7 @@ label.check { margin-top: 8px; display: flex; }
 }
 .chip.outside { opacity: 0.4; }
 .chip.drawn { border-color: var(--drawn); color: var(--drawn); font-weight: 700; }
+.chip.verified { border-color: var(--drawn); color: var(--drawn); }
 .chip.proposed { border-color: var(--proposed); color: var(--proposed); }
 .chip.to_check { border-color: var(--to-check); color: var(--to-check); border-style: dashed; }
 .chip.lesion { text-decoration: underline wavy; }
@@ -158,3 +159,4 @@ input[type="password"] {
   padding: 7px 10px;
 }
 #logout[hidden] { display: none; }
+.scan-title { padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; }

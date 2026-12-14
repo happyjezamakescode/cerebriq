@@ -7,7 +7,10 @@ from scipy.interpolate import PchipInterpolator
 
 SIDES = ("image_left", "image_right")
 BOUNDARIES = ("outer", "inner")
-STATUSES = ("drawn", "proposed", "to_check")
+STATUSES = ("drawn", "proposed", "to_check", "verified")
+
+# A proposal that a person looked at and accepted without changing it.
+VERIFIED = "verified"
 
 # Number of points at equal fractions of the length. Point n on one slice
 # corresponds to point n on every other slice.
@@ -61,7 +64,8 @@ class SliceRecord:
     Attributes:
         contours: Contours keyed by `(side, boundary)`. A slice may hold fewer than four.
         status: One of `STATUSES`.
-        check_reasons: Reason codes for a check, empty unless the status is `to_check`.
+        check_reasons: Reason codes for a check. A verified slice keeps the ones it
+            had, so that the verification can be taken back.
 
     Raises:
         ValueError: If a key or the status is not a known name.

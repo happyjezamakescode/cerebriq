@@ -2,7 +2,9 @@
 
 The lab draws them in CortexLocal to keep the ends of the contours consistent.
 They are the same on every slice, except where a tilted brain makes a person
-move them on one slice. They guide the eye only: nothing is computed from them.
+move them on one slice. A brain that lies tilted in the picture needs the two
+lines turned, so they carry an angle. They guide the eye only: nothing is
+computed from them.
 """
 
 import json
@@ -13,18 +15,25 @@ from pathlib import Path
 # the height of the picture. A working default, not agreed with the lab.
 DEFAULT_MARGIN_FRACTION = 0.7
 
+# The furthest the lines may be turned to either side. Beyond this the vertical
+# and the horizontal line would swap roles. A working default.
+MAX_ANGLE_DEGREES = 45.0
+
 
 @dataclass(frozen=True)
 class LinePair:
-    """One vertical and one horizontal line.
+    """Two lines at right angles: one along the midline and one for the lower margin.
 
     Attributes:
-        vertical_x: Position of the vertical line along `x`, in voxels.
-        horizontal_y: Position of the horizontal line along `y`, in voxels.
+        vertical_x: Where the two lines cross along `x`, in voxels.
+        horizontal_y: Where the two lines cross along `y`, in voxels.
+        angle_degrees: How far the lines are turned about their crossing,
+            clockwise in the picture as shown. At 0 they are vertical and horizontal.
     """
 
     vertical_x: float
     horizontal_y: float
+    angle_degrees: float = 0.0
 
 
 @dataclass
@@ -74,8 +83,12 @@ def checked_pair(pair: LinePair, shape: tuple[int, int, int]) -> LinePair:
         The same lines.
 
     Raises:
-        ValueError: If a line lies outside the picture.
+        ValueError: If the crossing lies outside the picture or the lines are turned too far.
     """
+    if abs(pair.angle_degrees) > MAX_ANGLE_DEGREES:
+        raise ValueError(
+            f"The lines can be turned by at most {MAX_ANGLE_DEGREES:g} degrees to either side."
+        )
     if not 0 <= pair.vertical_x <= shape[0] - 1 or not 0 <= pair.horizontal_y <= shape[1] - 1:
         raise ValueError(
             f"The lines must stay inside the picture, which is {shape[0]} by {shape[1]} voxels."
@@ -141,4 +154,8 @@ def lines_payload(lines: GuideLines) -> dict:
 
 
 def _pair_payload(pair: LinePair) -> dict[str, float]:
-    return {"vertical_x": pair.vertical_x, "horizontal_y": pair.horizontal_y}
+    return {
+        "vertical_x": pair.vertical_x,
+        "horizontal_y": pair.horizontal_y,
+        "angle_degrees": pair.angle_degrees,
+    }

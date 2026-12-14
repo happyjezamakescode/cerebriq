@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from cortexlocal_demo.app import create_app, curve_points, slice_png
+from cortexlocal_demo.app import create_app, curve_points, scan_list, slice_png
 from cortexlocal_demo.workspace import ScanSource, Workspace
 from cortexlocal_tracking.io import Volume, read_contour_set
 from cortexlocal_tracking.phantom import Phantom, PhantomSpec, make_phantom
@@ -66,7 +66,9 @@ def test_curve_points_start_and_end_on_the_control_points() -> None:
 
 
 def test_the_scan_list_names_every_scan(client: TestClient) -> None:
-    assert client.get("/api/scans").json() == [{"id": "small", "name": "small phantom"}]
+    assert client.get("/api/scans").json() == [
+        {"id": "small", "name": "small phantom", "animal": None, "session": None, "label": None}
+    ]
 
 
 def test_a_new_scan_reports_its_shape_and_no_slices(client: TestClient) -> None:
@@ -260,8 +262,8 @@ def test_the_lines_can_be_moved_for_the_scan_and_for_one_slice(client: TestClien
     )
 
     assert reply.json() == {
-        "scan": {"vertical_x": 62.0, "horizontal_y": 70.0},
-        "slices": {"3": {"vertical_x": 64.0, "horizontal_y": 70.0}},
+        "scan": {"vertical_x": 62.0, "horizontal_y": 70.0, "angle_degrees": 0.0},
+        "slices": {"3": {"vertical_x": 64.0, "horizontal_y": 70.0, "angle_degrees": 0.0}},
     }
     assert client.delete("/api/scans/small/lines/3").json()["slices"] == {}
 
@@ -281,7 +283,7 @@ def test_a_cortexlocal_project_is_opened_and_downloaded(
         "format": "CortexLocal-1",
         "view": {"axis": 2, "swap": False, "flipx": False, "flipy": False},
         "contours": {
-            "5": {
+            "6": {
                 "L": {"outer": contours["image_left/outer"]},
                 "R": {"outer": contours["image_right/outer"]},
             }
@@ -294,7 +296,7 @@ def test_a_cortexlocal_project_is_opened_and_downloaded(
 
     assert opened.json()["slices"]["5"]["status"] == "drawn"
     assert downloaded["thickness_reference"] == "inner"
-    assert sorted(downloaded["contours"]["5"]) == ["L", "R"]
+    assert sorted(downloaded["contours"]["6"]) == ["L", "R"]
 
 
 def test_downloading_a_project_before_opening_one_says_what_to_do(client: TestClient) -> None:
@@ -302,3 +304,51 @@ def test_downloading_a_project_before_opening_one_says_what_to_do(client: TestCl
 
     assert reply.status_code == 400
     assert "Open the CortexLocal project" in reply.json()["detail"]
+
+
+def test_a_proposal_is_marked_as_verified_and_back(client: TestClient, phantom: Phantom) -> None:
+    client.put("/api/scans/small/slices/2", json=_body(phantom, 2))
+    client.put("/api/scans/small/settings", json=_settings())
+    client.post("/api/scans/small/propose")
+
+    verified = client.post("/api/scans/small/slices/5/verified").json()
+    back = client.delete("/api/scans/small/slices/5/verified").json()
+    refused = client.post("/api/scans/small/slices/2/verified")
+
+    assert verified["slices"]["5"]["status"] == "verified"
+    assert back["slices"]["5"]["status"] in ("proposed", "to_check")
+    assert refused.status_code == 400
+    assert "holds no proposal" in refused.json()["detail"]
+
+
+def test_the_lines_can_be_turned(client: TestClient) -> None:
+    reply = client.put(
+        "/api/scans/small/lines",
+        json={"vertical_x": 62.0, "horizontal_y": 70.0, "angle_degrees": 8.5},
+    )
+    refused = client.put(
+        "/api/scans/small/lines",
+        json={"vertical_x": 62.0, "horizontal_y": 70.0, "angle_degrees": 80.0},
+    )
+
+    assert reply.json()["scan"]["angle_degrees"] == 8.5
+    assert refused.status_code == 400
+
+
+def test_scans_of_one_animal_are_listed_together_and_in_time(phantom: Phantom) -> None:
+    names = ["237_Day7", "phantom (synthetic)", "236_Day7", "237_day1", "236_day1-2"]
+    sources = [ScanSource(name.lower(), name, lambda: phantom.volume) for name in names]
+
+    listed = scan_list(Workspace(sources))
+
+    assert [scan["name"] for scan in listed] == [
+        "236_day1-2",
+        "236_Day7",
+        "237_day1",
+        "237_Day7",
+        "phantom (synthetic)",
+    ]
+    assert listed[1]["label"] == "Animal 236, day 7"
+    assert listed[1]["animal"] == "236"
+    assert listed[1]["session"] == "day 7"
+    assert listed[4]["label"] is None
