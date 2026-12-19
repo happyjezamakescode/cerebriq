@@ -32,6 +32,9 @@ const METHOD_TEXT = {
   carry: "Follow the image (recommended)",
   interpolate: "Drawn shapes only",
 };
+// The share of the window height the picture may take when a scan is opened.
+const MAX_PICTURE_HEIGHT_FRACTION = 0.7;
+const MAX_ZOOM = 8;
 const POINT_RADIUS = 4;
 const GRAB_RADIUS = 9;
 const CURVE_DELAY_MS = 120;
@@ -76,6 +79,8 @@ const view = {
   showLines: true,
   // The scans on offer, with the animal and the session read from each name.
   scans: [],
+  // The folder scan files are read from, when the page runs on this computer.
+  scansFolder: null,
   draggingLine: null,
   busy: false,
 };
@@ -298,10 +303,14 @@ function toVoxel(x, y) {
   return [round(x / view.zoom - 0.5), round(y / scaleY() - 0.5)];
 }
 
+// The picture starts as large as fits beside the controls, in width and in height.
 function fitZoom() {
-  const available = el("canvas-box").clientWidth || 800;
-  const fit = Math.floor((available / view.server.shape[0]) * 2) / 2;
-  view.zoom = Math.min(6, Math.max(1, fit));
+  const [nx, ny] = view.server.shape;
+  const size = view.server.voxel_size_mm;
+  const width = el("canvas-box").clientWidth || 800;
+  const height = window.innerHeight * MAX_PICTURE_HEIGHT_FRACTION;
+  const fit = Math.min(width / nx, height / (ny * (size[1] / size[0])));
+  view.zoom = Math.min(MAX_ZOOM, Math.max(1, Math.floor(fit * 2) / 2));
 }
 
 function sliceImage(k) {
@@ -711,6 +720,7 @@ function refreshControls() {
     view.server.has_proposals && !settingsChanged() ? "Propose again" : "Propose contours";
   el("reset").disabled = view.busy;
   el("scan").disabled = view.busy;
+  el("reload-scans").disabled = view.busy;
 
   refreshChips();
   refreshStatus();
@@ -1062,11 +1072,12 @@ function buildContourButtons() {
 
 function wire() {
   el("scan").addEventListener("change", (event) => openScan(event.target.value));
+  el("reload-scans").addEventListener("click", reloadScans);
   el("slice").addEventListener("input", (event) => goToSlice(Number(event.target.value)));
   el("previous").addEventListener("click", () => goToSlice(view.slice - 1));
   el("next").addEventListener("click", () => goToSlice(view.slice + 1));
   el("zoom-in").addEventListener("click", () => {
-    view.zoom = Math.min(8, view.zoom + 0.5);
+    view.zoom = Math.min(MAX_ZOOM, view.zoom + 0.5);
     draw();
   });
   el("zoom-out").addEventListener("click", () => {
@@ -1185,18 +1196,49 @@ function wire() {
 }
 
 // The scans of one animal sit together in the list, under the name of the animal.
+// Without any animal there is nothing to group, and the list is plain.
 function fillScanList(scans) {
+  el("scan").replaceChildren();
+  const grouped = scans.some((scan) => scan.animal);
   const groups = new Map();
   for (const scan of scans) {
-    const title = scan.animal ? `Animal ${scan.animal}` : "Other";
+    const text = scan.session ? `${scan.session} (${scan.name})` : scan.name;
+    if (!grouped) {
+      el("scan").append(new Option(text, scan.id));
+      continue;
+    }
+    const title = scan.animal ? `Animal ${scan.animal}` : "Other scans";
     if (!groups.has(title)) {
       groups.set(title, document.createElement("optgroup"));
       groups.get(title).label = title;
       el("scan").append(groups.get(title));
     }
-    const text = scan.session ? `${scan.session} (${scan.name})` : scan.name;
     groups.get(title).append(new Option(text, scan.id));
   }
+}
+
+// Say where scan files go, when the page runs on this computer and has found none.
+function refreshScansHint() {
+  const hasFiles = view.scans.some((scan) => scan.is_file);
+  const hint = el("scans-hint");
+  hint.hidden = !view.scansFolder || hasFiles;
+  hint.textContent =
+    `No scan files found yet. Copy your .nii or .nii.gz files into ${view.scansFolder} ` +
+    'and choose "Look for new scans". Until then only the practice phantom is offered.';
+  el("reload-scans").hidden = !view.scansFolder;
+  el("reload-scans").title = view.scansFolder ? `Scans are read from ${view.scansFolder}` : "";
+}
+
+async function reloadScans() {
+  await withBusy("Looking for new scans…", async () => {
+    const before = view.scans.length;
+    view.scans = await api("/api/scans");
+    fillScanList(view.scans);
+    el("scan").value = view.scanId;
+    refreshScansHint();
+    const found = view.scans.length - before;
+    say(found > 0 ? `${found} new ${found === 1 ? "scan" : "scans"} in the list.` : "No new scans.");
+  });
 }
 
 async function start() {
@@ -1205,9 +1247,11 @@ async function start() {
   try {
     const session = await api("/api/session");
     el("logout").hidden = !session.login_required;
+    view.scansFolder = session.scans_folder;
     const scans = await api("/api/scans");
     view.scans = scans;
     fillScanList(scans);
+    refreshScansHint();
     const state = await api(`/api/scans/${scans[0].id}`);
     for (const method of state.methods) {
       el("method").append(new Option(METHOD_TEXT[method] || method, method));

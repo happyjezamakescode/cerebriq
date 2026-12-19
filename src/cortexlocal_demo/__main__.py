@@ -38,13 +38,17 @@ def main() -> None:
     print(f"Scans folder:    {arguments.scans.resolve()} ({len(scans)} found)")
     print(f"Drawings folder: {arguments.drawings.resolve()}")
     if not scans:
-        print("No scans found. Copy NIfTI files into the scans folder and start again.")
+        print("No scans found. Copy NIfTI files into the scans folder and reload the page.")
         print("Until then the page offers a synthetic phantom to practise on.")
     print(f"The page is at {address}. Keep this window open. Press Ctrl+C to stop.")
 
     if not arguments.no_browser:
         threading.Timer(BROWSER_DELAY_SECONDS, webbrowser.open, [address]).start()
-    workspace = Workspace([*scans, phantom_source()], drawings_folder=arguments.drawings)
+    workspace = Workspace(
+        [*scans, phantom_source()],
+        drawings_folder=arguments.drawings,
+        scan_folders=[arguments.scans],
+    )
     uvicorn.run(create_app(workspace), host="127.0.0.1", port=arguments.port, log_level="warning")
 
 

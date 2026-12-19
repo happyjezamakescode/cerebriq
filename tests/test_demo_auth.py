@@ -145,7 +145,7 @@ def test_the_right_password_gives_a_cookie_that_opens_the_page(client: TestClien
     assert "samesite=strict" in cookie
     assert client.get("/api/scans").status_code == 200
     assert client.get("/").status_code == 200
-    assert client.get("/api/session").json() == {"login_required": True}
+    assert client.get("/api/session").json() == {"login_required": True, "scans_folder": None}
 
 
 def test_the_cookie_is_marked_secure_when_the_visitor_came_over_https() -> None:
@@ -176,7 +176,7 @@ def test_too_many_wrong_passwords_give_a_429(client: TestClient) -> None:
 
 def test_without_a_password_the_page_is_open_on_this_computer(open_client: TestClient) -> None:
     assert open_client.get("/api/scans").status_code == 200
-    assert open_client.get("/api/session").json() == {"login_required": False}
+    assert open_client.get("/api/session").json() == {"login_required": False, "scans_folder": None}
     assert open_client.get("/login").status_code == 303
 
 

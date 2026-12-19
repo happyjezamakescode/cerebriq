@@ -67,7 +67,14 @@ def test_curve_points_start_and_end_on_the_control_points() -> None:
 
 def test_the_scan_list_names_every_scan(client: TestClient) -> None:
     assert client.get("/api/scans").json() == [
-        {"id": "small", "name": "small phantom", "animal": None, "session": None, "label": None}
+        {
+            "id": "small",
+            "name": "small phantom",
+            "animal": None,
+            "session": None,
+            "label": None,
+            "is_file": False,
+        }
     ]
 
 
@@ -352,3 +359,36 @@ def test_scans_of_one_animal_are_listed_together_and_in_time(phantom: Phantom) -
     assert listed[1]["animal"] == "236"
     assert listed[1]["session"] == "day 7"
     assert listed[4]["label"] is None
+
+
+def test_a_scan_copied_in_while_the_page_runs_is_listed_without_a_restart(
+    phantom: Phantom, tmp_path: Path
+) -> None:
+    folder = tmp_path / "scans"
+    folder.mkdir()
+    workspace = Workspace([ScanSource("small", "small phantom", lambda: phantom.volume)])
+    workspace.scan_folders = [folder]
+    client = TestClient(create_app(workspace))
+    assert [scan["name"] for scan in client.get("/api/scans").json()] == ["small phantom"]
+
+    (folder / "236_Day7.nii.gz").write_bytes(b"a scan file")
+    listed = client.get("/api/scans").json()
+
+    assert [scan["name"] for scan in listed] == ["236_Day7.nii.gz", "small phantom"]
+    assert listed[0]["is_file"] is True
+    assert len(client.get("/api/scans").json()) == 2
+
+
+def test_the_page_says_where_scans_go_only_when_it_has_no_password(
+    phantom: Phantom, tmp_path: Path
+) -> None:
+    def session(password: str | None) -> dict:
+        workspace = Workspace([ScanSource("small", "small phantom", lambda: phantom.volume)])
+        workspace.scan_folders = [tmp_path]
+        client = TestClient(create_app(workspace, password))
+        if password:
+            client.post("/login", json={"password": password})
+        return client.get("/api/session").json()
+
+    assert session(None)["scans_folder"] == str(tmp_path.resolve())
+    assert session("a-long-password-1")["scans_folder"] is None

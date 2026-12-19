@@ -31,6 +31,7 @@ python3 -m venv .venv && .venv/bin/python -m pip install --editable ".[page]"
 1. Copy the NIfTI files you want to work on into the `scans` folder beside `Start.cmd`. The folder is created at the first start if it is missing.
 2. Double-click `Start.cmd`. A console window opens and the page appears in your browser at `http://127.0.0.1:8010`.
 3. Keep the console window open while you work. Close it, or press Ctrl+C in it, to stop.
+4. A scan copied into the folder later appears after **Look for new scans**, at the top of the page. No restart is needed.
 
 On macOS or Linux, start with `.venv/bin/python -m cortexlocal_demo`.
 
@@ -137,7 +138,8 @@ This works for projects drawn with slice axis 2 and without "Swap x/y". "Flip x"
 | --- | --- |
 | "Run Install.cmd once first" | Double-click `Install.cmd` and wait for it to finish. |
 | The page does not open | Open `http://127.0.0.1:8010` yourself. If the port is taken, start with `Start.cmd --port 8011`. |
-| The scan is not in the list | Copy it into the `scans` folder and start again. Only the phantom is offered when the folder is empty. |
+| The scan is not in the list | The page names the folder it reads, at the top, while it finds no scan there. Copy the `.nii` or `.nii.gz` file into exactly that folder and choose **Look for new scans**. Hover over that button to see the folder at any time. |
+| The controls are too small or too large | The page scales with the window. Use Ctrl and + or Ctrl and - in the browser to adjust, and the + and - beside the slice bar for the picture alone. |
 | "Only views along axis 2 without swapped axes are understood" | The project was drawn along another slice axis or with swapped axes. Tell us, and we add that view. |
 | "lies outside a scan of ..." | The project belongs to another scan. Pick the matching scan in the list. |
 | A note that the scan file is not the exact file of the project | The contours were read anyway. Check that they sit on the cortex, and open the result in CortexLocal with the original scan file. |

@@ -31,7 +31,9 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* The text grows with the window, so that the controls stay readable beside
+     a large picture on a wide or high-resolution screen. */
+  font: clamp(14px, 0.85vw, 24px)/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 header {
   display: flex;
@@ -42,10 +44,10 @@ header {
   background: var(--panel);
   border-bottom: 1px solid var(--line);
 }
-h1 { margin: 0; font-size: 17px; }
-h2 { margin: 0 0 6px; font-size: 14px; }
+h1 { margin: 0; font-size: 1.2em; }
+h2 { margin: 0 0 6px; font-size: 1em; }
 .tag {
-  font-size: 11px;
+  font-size: 0.8em;
   font-weight: 600;
   padding: 2px 7px;
   border: 1px solid var(--line);
@@ -55,7 +57,7 @@ h2 { margin: 0 0 6px; font-size: 14px; }
 }
 main {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 330px;
+  grid-template-columns: minmax(0, 1fr) clamp(330px, 26vw, 720px);
   gap: 14px;
   padding: 14px 16px;
 }
@@ -87,7 +89,7 @@ button:hover:not(:disabled), .button:hover { border-color: var(--accent); }
 button:disabled { opacity: 0.45; cursor: default; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 button.danger { color: var(--danger); }
-input[type="number"] { width: 64px; }
+input[type="number"] { width: 4.6em; }
 label { display: inline-flex; align-items: center; gap: 6px; }
 label.check { margin-top: 8px; display: flex; }
 .contour-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
@@ -97,7 +99,7 @@ label.check { margin-top: 8px; display: flex; }
 .contour-buttons button.active { outline: 2px solid var(--accent); outline-offset: 1px; font-weight: 600; }
 .contour-buttons button.problem { border-color: var(--danger); }
 .contour-buttons button.problem small { color: var(--danger); }
-.sketch { display: block; width: 100%; max-width: 300px; margin: 8px auto 0; }
+.sketch { display: block; width: 100%; max-width: 22em; margin: 8px auto 0; }
 .sketch path { fill: none; stroke-width: 2; opacity: 0.35; }
 .sketch path.outer { stroke: var(--outer); }
 .sketch path.inner { stroke: var(--inner); }
@@ -110,9 +112,9 @@ label.check { margin-top: 8px; display: flex; }
 .guide .problem[hidden] { display: none; }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 10px 0; }
 .chip {
-  min-width: 30px;
+  min-width: 2.2em;
   padding: 2px 4px;
-  font-size: 12px;
+  font-size: 0.86em;
   text-align: center;
   border-radius: 5px;
   border: 1px solid var(--line);
@@ -160,3 +162,11 @@ input[type="password"] {
 }
 #logout[hidden] { display: none; }
 .scan-title { padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; }
+#reload-scans[hidden], .scans-hint[hidden] { display: none; }
+.scans-hint {
+  margin: 12px 16px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--to-check);
+  border-radius: 8px;
+  font-weight: 600;
+}

@@ -127,6 +127,7 @@ def scan_list(workspace: Workspace) -> list[dict]:
             "animal": label.animal if label else None,
             "session": f"{label.session_word} {label.session}" if label else None,
             "label": label.text if label else None,
+            "is_file": source.path is not None,
         }
         for label, source in [*known, *unknown]
     ]
@@ -293,7 +294,13 @@ def create_app(workspace: Workspace, password: str | None = None) -> FastAPI:
 
     @app.get("/api/session")
     def session() -> dict:
-        return {"login_required": guard is not None}
+        # Where to put scan files is said only on a page that runs on the
+        # person's own computer, which is the case when it has no password.
+        local_folder = workspace.scan_folders[0].resolve() if workspace.scan_folders else None
+        return {
+            "login_required": guard is not None,
+            "scans_folder": str(local_folder) if local_folder and guard is None else None,
+        }
 
     @app.exception_handler(UnknownScanError)
     def unknown_scan(_request: Request, error: UnknownScanError) -> JSONResponse:
@@ -305,6 +312,7 @@ def create_app(workspace: Workspace, password: str | None = None) -> FastAPI:
 
     @app.get("/api/scans")
     def list_scans() -> list[dict]:
+        workspace.rescan()
         return scan_list(workspace)
 
     @app.get("/api/scans/{scan_id}")
@@ -415,5 +423,6 @@ def create_app_from_environment() -> FastAPI:
     workspace = Workspace(
         sources=[*find_scan_sources(folders), phantom_source()],
         drawings_folder=Path(drawings) if drawings else None,
+        scan_folders=folders,
     )
     return create_app(workspace, os.environ.get("CORTEXLOCAL_PAGE_PASSWORD") or None)

@@ -174,15 +174,32 @@ class Workspace:
         sources: The scans on offer.
         drawings_folder: Where the contours of each scan are saved after every
             change. `None` keeps them in memory only.
+        scan_folders: Folders that are searched again for new scan files each
+            time the scans are listed, so that a file copied in while the page
+            runs is offered without a restart.
     """
 
     sources: list[ScanSource]
     drawings_folder: Path | None = None
+    scan_folders: list[Path] = field(default_factory=list)
     _volumes: dict[str, Volume] = field(default_factory=dict, repr=False)
     _states: dict[str, ScanState] = field(default_factory=dict, repr=False)
     _lines: dict[str, GuideLines] = field(default_factory=dict, repr=False)
     _projects: dict[str, dict] = field(default_factory=dict, repr=False)
     _lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
+
+    def rescan(self) -> None:
+        """Offer the scan files that appeared in the scan folders since the last look.
+
+        A scan that is already on offer stays as it is, also when its file is
+        gone, because something may be drawn on it.
+        """
+        with self._lock:
+            known = {source.scan_id for source in self.sources}
+            new = [s for s in find_scan_sources(self.scan_folders) if s.scan_id not in known]
+            files = [s for s in self.sources if s.path is not None]
+            others = [s for s in self.sources if s.path is None]
+            self.sources = [*files, *new, *others]
 
     def source(self, scan_id: str) -> ScanSource:
         """Find a scan on offer.
